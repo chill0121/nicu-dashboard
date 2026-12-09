@@ -1,0 +1,44 @@
+"""Database connection and schema."""
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS raw_resources (
+    patient_key TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    version_hash TEXT NOT NULL,
+    json TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (patient_key, resource_type, resource_id, version_hash)
+);
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id INTEGER PRIMARY KEY,
+    trigger TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_patient_results (
+    run_id INTEGER NOT NULL REFERENCES sync_runs(id),
+    patient_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    new_count INTEGER NOT NULL,
+    changed_count INTEGER NOT NULL,
+    unchanged_count INTEGER NOT NULL,
+    unavailable_json TEXT NOT NULL,
+    error TEXT
+);
+"""
+
+
+def connect(data_dir: Path) -> sqlite3.Connection:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(data_dir / "nicu.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    return conn

@@ -1,0 +1,104 @@
+"""Command line entry point. Output never contains tokens, ids or error text."""
+
+import argparse
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+from nicu.config import Config, ConfigError, load_config
+from nicu.fhir.oauth import run_local_login
+from nicu.secrets import TokenStore
+from nicu.store.db import connect
+from nicu.sync import run_sync
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="nicu")
+    sub = parser.add_subparsers(dest="command", required=True)
+    auth = sub.add_parser("auth", help="log in to MyChart for one patient")
+    auth.add_argument("patient_key")
+    sync = sub.add_parser("sync", help="pull everything for every patient")
+    wipe = sub.add_parser("wipe", help="delete the local database and tokens")
+    wipe.add_argument("--yes", action="store_true")
+    for p in (auth, sync, wipe):
+        p.add_argument("--config", type=Path, default=None)
+    return parser
+
+
+def _cmd_auth(cfg: Config, args) -> int:
+    patient = next((p for p in cfg.patients if p.key == args.patient_key), None)
+    if patient is None:
+        print("Unknown patient key.")
+        return 2
+    try:
+        run_local_login(cfg.fhir, TokenStore(cfg.keychain_service), patient.key)
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Authorization failed ({type(exc).__name__}).")
+        return 1
+    print(f"Authorized {patient.label}.")
+    return 0
+
+
+def _cmd_sync(cfg: Config, args) -> int:
+    conn = connect(cfg.data_dir)
+    with httpx.Client(timeout=60) as http:
+        run_id = run_sync(
+            cfg,
+            conn,
+            TokenStore(cfg.keychain_service),
+            http,
+            "manual",
+            lambda: datetime.now(UTC),
+        )
+    status = conn.execute("SELECT status FROM sync_runs WHERE id=?", (run_id,)).fetchone()[0]
+    print(f"Sync run {run_id}: {status}")
+    rows = conn.execute(
+        "SELECT * FROM sync_patient_results WHERE run_id=? ORDER BY rowid", (run_id,)
+    ).fetchall()
+    for r in rows:
+        line = (
+            f"  {r['patient_key']}: {r['status']} new={r['new_count']} "
+            f"changed={r['changed_count']} unchanged={r['unchanged_count']}"
+        )
+        unavailable = json.loads(r["unavailable_json"])
+        if unavailable:
+            line += f" unavailable={','.join(unavailable)}"
+        if r["error"]:
+            line += f" error={r['error']}"
+        print(line)
+    return 0 if status == "ok" else 1
+
+
+def _cmd_wipe(cfg: Config, args) -> int:
+    db_files = sorted(cfg.data_dir.glob("nicu.db*"))
+    if not args.yes:
+        print("Would delete:")
+        for f in db_files:
+            print(f"  {f}")
+        for p in cfg.patients:
+            print(f"  Keychain entry for {p.key}")
+        print("Re-run with --yes to delete.")
+        return 1
+    for f in db_files:
+        f.unlink()
+    store = TokenStore(cfg.keychain_service)
+    for p in cfg.patients:
+        store.delete(p.key)
+    print(f"Deleted {len(db_files)} database file(s) and {len(cfg.patients)} token entries.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as exc:
+        print(f"Config error: {exc}")
+        return 2
+    return {"auth": _cmd_auth, "sync": _cmd_sync, "wipe": _cmd_wipe}[args.command](cfg, args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
