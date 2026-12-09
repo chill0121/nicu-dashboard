@@ -410,6 +410,27 @@ Added after the first sandbox run (2026-12-09), which found:
 - [ ] Parent: commit and push `docs/jwks.json`, enable GitHub Pages from `/docs`, paste `https://<user>.github.io/nicu-dashboard/jwks.json` into both JWK Set URL fields, and save.
 - [ ] Sandbox: set `client_auth = "private_key_jwt"` in `config.sandbox.toml`, re-run `nicu auth sandbox_1`, then `sync` twice and `probe`. Expected: `refresh=True`, and the second sync shows `changed=0`.
 
+### Task 8c: https login callback (local TLS)
+
+Epic production requires an https redirect URI. The registered production redirect is `https://localhost:8765/callback`. The certificate comes from mkcert (a local CA trusted by the Mac's browsers) and lives outside the repo.
+
+**Files:**
+- Modify: `src/nicu/config.py`, `src/nicu/fhir/oauth.py`, `config.example.toml`, `README.md`
+- Test: `tests/test_config.py`, `tests/fhir/test_oauth.py`
+
+**Interfaces:**
+- `FhirConfig` gains `tls_cert: Path | None` and `tls_key: Path | None` (optional `[fhir]` keys, `~` expanded). If `redirect_uri` starts with `https://` and either is missing, raise `ConfigError` naming `fhir.tls_cert` / `fhir.tls_key`. Existence of the files is checked at login time, not config load.
+- `oauth.tls_context(cert: Path, key: Path) -> ssl.SSLContext`: server context, TLS 1.2 minimum, `load_cert_chain`. A missing or unreadable file → `LoginError("TLS certificate or key not found; see README")`, with no path echoed beyond what the user configured.
+- `run_local_login`: when the redirect scheme is https, wrap the listening socket with `tls_context(...)` (`server.socket = ctx.wrap_socket(server.socket, server_side=True)`) before serving. A TLS handshake failure on one connection (e.g. a browser probe) is ignored like the idle-connection case, and the loop continues. The http path is unchanged.
+- README: a "Production login over https" section:
+  - `mkcert -install` (once)
+  - `mkcert -cert-file "<data_dir>/tls/localhost.pem" -key-file "<data_dir>/tls/localhost-key.pem" localhost 127.0.0.1 ::1`
+  - set `tls_cert` and `tls_key` in the real config
+
+  The key file stays outside the repo.
+
+- [ ] Tests (TDD): config https without cert/key → ConfigError; with both → paths expanded; http config needs neither; `tls_context` with a test cert generated in-test (cryptography, self-signed) returns a server context with `minimum_version >= TLSv1_2`; a missing cert → LoginError without a traceback leak; `run_local_login` with an https redirect calls the wrap (fake server, monkeypatched context) and still completes the callback flow; a handshake `ssl.SSLError` on one request is ignored and the loop continues. No real ports.
+
 ### Task 9: Go/no-go on the real account (parent only)
 
 The agent never runs these commands and never reads their output files.

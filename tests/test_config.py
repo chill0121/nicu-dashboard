@@ -86,3 +86,46 @@ def test_patient_key_starting_with_double_underscore_rejected(tmp_path):
     with pytest.raises(ConfigError) as e:
         load_config(f)
     assert "patients" in str(e.value)
+
+
+def _https_config(tmp_path, extra=""):
+    f = tmp_path / "c.toml"
+    f.write_text(
+        EXAMPLE.read_text().replace(
+            'redirect_uri = "http://localhost:8765/callback"\n',
+            'redirect_uri = "https://localhost:8765/callback"\n' + extra,
+        )
+    )
+    return f
+
+
+def test_http_config_needs_no_tls_files():
+    fhir = load_config(EXAMPLE).fhir
+    assert fhir.tls_cert is None and fhir.tls_key is None
+
+
+@pytest.mark.parametrize(
+    "extra, missing",
+    [
+        ("", "fhir.tls_cert"),
+        ('tls_key = "/k.pem"\n', "fhir.tls_cert"),
+        ('tls_cert = "/c.pem"\n', "fhir.tls_key"),
+    ],
+)
+def test_https_without_cert_or_key_rejected(tmp_path, extra, missing):
+    with pytest.raises(ConfigError) as e:
+        load_config(_https_config(tmp_path, extra))
+    assert missing in str(e.value)
+
+
+def test_https_with_cert_and_key_expands_paths(tmp_path):
+    f = _https_config(tmp_path, 'tls_cert = "~/tls/c.pem"\ntls_key = "~/tls/k.pem"\n')
+    fhir = load_config(f).fhir
+    assert fhir.tls_cert == Path.home() / "tls/c.pem"
+    assert fhir.tls_key == Path.home() / "tls/k.pem"
+
+
+def test_tls_key_wrong_type_names_key(tmp_path):
+    with pytest.raises(ConfigError) as e:
+        load_config(_https_config(tmp_path, "tls_cert = 5\n"))
+    assert "fhir.tls_cert" in str(e.value)

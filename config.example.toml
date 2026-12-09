@@ -12,6 +12,10 @@ redirect_uri = "http://localhost:8765/callback"
 scopes = "openid fhirUser launch/patient offline_access patient/*.read"
 # Confidential client (Epic only issues refresh tokens to these). See README.
 # client_auth = "private_key_jwt"   # default: "none"
+# Production needs an https redirect_uri plus an mkcert certificate. See README.
+# redirect_uri = "https://localhost:8765/callback"
+# tls_cert = "~/Library/Application Support/nicu-dashboard/tls/localhost.pem"
+# tls_key = "~/Library/Application Support/nicu-dashboard/tls/localhost-key.pem"
 
 [[patients]]
 key = "twin_a"

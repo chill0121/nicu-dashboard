@@ -2,6 +2,7 @@ import base64
 import dataclasses
 import hashlib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import ClassVar
 from urllib.parse import parse_qs, urlparse
 
@@ -428,5 +429,175 @@ def test_run_local_login_missing_key_raises_before_browser(monkeypatch, memory_k
             "k",
             open_browser=opened.append,
             signing_keys=SigningKeyStore("svc-login"),
+        )
+    assert opened == []
+
+
+# --- https callback (local TLS) ----------------------------------------------
+
+HTTPS_CFG = dataclasses.replace(
+    CFG,
+    redirect_uri="https://localhost:8765/callback",
+    tls_cert=Path("/configured/cert.pem"),
+    tls_key=Path("/configured/key.pem"),
+)
+
+
+def _write_test_cert(tmp_path):
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    cert_path, key_path = tmp_path / "c.pem", tmp_path / "k.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+def test_tls_context_is_server_context_tls12_minimum(tmp_path):
+    import ssl
+
+    from nicu.fhir.oauth import tls_context
+
+    cert, key = _write_test_cert(tmp_path)
+    ctx = tls_context(cert, key)
+    assert isinstance(ctx, ssl.SSLContext)
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert ctx.protocol == ssl.PROTOCOL_TLS_SERVER
+
+
+def test_tls_context_missing_cert_is_clean_login_error(tmp_path):
+    from nicu.fhir.oauth import tls_context
+
+    missing = tmp_path / "SENTINEL-DIR" / "nope.pem"
+    with pytest.raises(LoginError) as ei:
+        tls_context(missing, tmp_path / "also-missing.pem")
+    assert str(ei.value) == "TLS certificate or key not found; see README"
+    assert "SENTINEL-DIR" not in str(ei.value)
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+
+def test_tls_context_unparseable_file_does_not_leak_contents(tmp_path):
+    from nicu.fhir.oauth import tls_context
+
+    bad = tmp_path / "bad.pem"
+    bad.write_text("CONTENT-SENTINEL")
+    with pytest.raises(LoginError) as ei:
+        tls_context(bad, bad)
+    assert "CONTENT-SENTINEL" not in str(ei.value)
+    assert str(ei.value) == "TLS certificate or key not found; see README"
+
+
+class _FakeTlsServer(_FakeServer):
+    def __init__(self, addr, handler_cls):
+        super().__init__(addr, handler_cls)
+        self.socket = "RAW-SOCKET"
+
+
+class _FakeCtx:
+    wrapped: ClassVar[list] = []
+
+    def wrap_socket(self, sock, server_side=False, **kwargs):
+        _FakeCtx.wrapped.append((sock, server_side))
+        return "TLS-SOCKET"
+
+
+def _run_https_login(monkeypatch, callback_paths):
+    from nicu.fhir import oauth
+
+    _FakeServer.paths, _FakeServer.instances = [], []
+    _FakeCtx.wrapped = []
+    seen = []
+    monkeypatch.setattr(oauth, "HTTPServer", _FakeTlsServer)
+    monkeypatch.setattr(oauth, "discover", lambda http, base: EP)
+    monkeypatch.setattr(
+        oauth, "tls_context", lambda cert, key: seen.append((cert, key)) or _FakeCtx()
+    )
+
+    def fake_browser(url):
+        state = parse_qs(urlparse(url).query)["state"][0]
+        _FakeServer.paths = [p.replace("STATE", state) for p in callback_paths]
+
+    tokens = oauth.run_local_login(
+        HTTPS_CFG, TokenStore("svc-login"), "k", open_browser=fake_browser
+    )
+    return tokens, seen
+
+
+@respx.mock
+def test_https_login_wraps_socket_and_completes(monkeypatch, memory_keyring):
+    respx.post(EP.token).respond(
+        200, json={"access_token": "A", "expires_in": 60, "patient": "P", "scope": "s"}
+    )
+    tokens, seen = _run_https_login(monkeypatch, ["/callback?code=C&state=STATE"])
+    assert tokens.patient_fhir_id == "P"
+    assert seen == [(HTTPS_CFG.tls_cert, HTTPS_CFG.tls_key)]
+    assert _FakeCtx.wrapped == [("RAW-SOCKET", True)]
+    assert _FakeServer.instances[0].socket == "TLS-SOCKET"
+
+
+@respx.mock
+def test_http_login_does_not_wrap(monkeypatch, memory_keyring):
+    respx.post(EP.token).respond(
+        200, json={"access_token": "A", "expires_in": 60, "patient": "P", "scope": "s"}
+    )
+    called = []
+    monkeypatch.setattr("nicu.fhir.oauth.tls_context", lambda c, k: called.append(1))
+    _run_login(monkeypatch, ["/callback?code=C&state=STATE"], memory_keyring)
+    assert called == []
+
+
+@respx.mock
+def test_tls_handshake_error_is_ignored_and_loop_continues(monkeypatch, memory_keyring):
+    import ssl
+
+    respx.post(EP.token).respond(
+        200, json={"access_token": "A", "expires_in": 60, "patient": "P", "scope": "s"}
+    )
+    orig = _FakeServer.handle_request
+    calls = {"n": 0}
+
+    def flaky(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ssl.SSLError("handshake failed")
+        return orig(self)
+
+    monkeypatch.setattr(_FakeTlsServer, "handle_request", flaky)
+    tokens, _ = _run_https_login(monkeypatch, ["/callback?code=C&state=STATE"])
+    assert tokens.patient_fhir_id == "P"
+    assert calls["n"] >= 2
+
+
+def test_https_login_missing_cert_fails_before_browser(monkeypatch, memory_keyring):
+    from nicu.fhir import oauth
+
+    opened = []
+    monkeypatch.setattr(oauth, "discover", lambda http, base: EP)
+    with pytest.raises(LoginError, match="TLS certificate or key not found"):
+        oauth.run_local_login(
+            HTTPS_CFG, TokenStore("svc-login"), "k", open_browser=opened.append
         )
     assert opened == []

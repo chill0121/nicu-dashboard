@@ -38,6 +38,17 @@ Epic only issues refresh tokens to confidential clients. The app proves its iden
 
 `nicu wipe` keeps the signing key, since it is not patient data.
 
+## Production login over https
+
+Epic production requires an https redirect URI (`https://localhost:8765/callback`). The local callback server then serves TLS with a certificate from [mkcert](https://github.com/FiloSottile/mkcert), a local CA your Mac's browsers trust.
+
+```sh
+mkcert -install   # once
+mkcert -cert-file "<data_dir>/tls/localhost.pem" -key-file "<data_dir>/tls/localhost-key.pem" localhost 127.0.0.1 ::1
+```
+
+Then set `redirect_uri = "https://localhost:8765/callback"`, `tls_cert` and `tls_key` (paths to the two files, `~` allowed) under `[fhir]` in the real config. The key file stays outside the repo; never commit it.
+
 ## Sandbox vs real configs
 
 Use the Epic sandbox (`https://fhir.epic.com/interconnect-fhir-oauth/api/FHIR/R4/`) with a separate config so test data never mixes with real data:

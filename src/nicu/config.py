@@ -32,6 +32,8 @@ class FhirConfig:
     redirect_uri: str
     scopes: str
     client_auth: str = "none"
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -76,12 +78,24 @@ def load_config(path: Path | None = None) -> Config:
         raise ConfigError(
             "config key fhir.client_auth must be one of: " + ", ".join(CLIENT_AUTH_MODES)
         )
+    redirect_uri = _get(fhir_raw, "redirect_uri", str, "fhir")
+    tls: dict[str, Path | None] = {}
+    for name in ("tls_cert", "tls_key"):
+        tls[name] = (
+            Path(_get(fhir_raw, name, str, "fhir")).expanduser()
+            if name in fhir_raw
+            else None
+        )
+        if redirect_uri.startswith("https://") and tls[name] is None:
+            raise ConfigError(f"missing config key: fhir.{name} (required for an https redirect_uri)")
     fhir = FhirConfig(
         base_url=base_url,
         client_id=_get(fhir_raw, "client_id", str, "fhir"),
-        redirect_uri=_get(fhir_raw, "redirect_uri", str, "fhir"),
+        redirect_uri=redirect_uri,
         scopes=_get(fhir_raw, "scopes", str, "fhir"),
         client_auth=client_auth,
+        tls_cert=tls["tls_cert"],
+        tls_key=tls["tls_key"],
     )
 
     patients_raw = raw.get("patients")

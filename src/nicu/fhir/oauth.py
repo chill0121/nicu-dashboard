@@ -6,6 +6,7 @@ Error messages carry status codes only, never response bodies or tokens.
 import base64
 import hashlib
 import secrets
+import ssl
 import threading
 import time
 import urllib.parse
@@ -15,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import httpx
 
@@ -189,6 +191,18 @@ def refresh(
 _CLOSE_PAGE = b"<!doctype html><html><body><p>You can close this tab.</p></body></html>"
 
 
+def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
+    """Server-side TLS context for the https callback (mkcert certificate)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        ctx.load_cert_chain(certfile=cert, keyfile=key)
+    except (OSError, ssl.SSLError, ValueError):
+        # Fixed message: never echo paths or file contents.
+        raise LoginError("TLS certificate or key not found; see README") from None
+    return ctx
+
+
 def run_local_login(
     cfg: FhirConfig,
     store: TokenStore,
@@ -201,6 +215,11 @@ def run_local_login(
     if redirect.hostname not in ("127.0.0.1", "localhost") or not redirect.port:
         raise LoginError("redirect_uri must be http://127.0.0.1:<port>/<path>")
     callback_path = redirect.path or "/"
+    tls_ctx = None
+    if redirect.scheme == "https":
+        if cfg.tls_cert is None or cfg.tls_key is None:
+            raise LoginError("TLS certificate or key not found; see README")
+        tls_ctx = tls_context(cfg.tls_cert, cfg.tls_key)  # fail before the browser opens
     if cfg.client_auth == "private_key_jwt" and not (
         signing_keys is not None and signing_keys.load()
     ):
@@ -240,6 +259,12 @@ def run_local_login(
 
         server = HTTPServer(("127.0.0.1", redirect.port), Handler)
         try:
+            if tls_ctx is not None:
+                # Handshake lazily so it runs under the Handler's per-connection
+                # timeout (an idle probe cannot block accept()).
+                server.socket = tls_ctx.wrap_socket(
+                    server.socket, server_side=True, do_handshake_on_connect=False
+                )
             server.timeout = 1.0
             server.handle_error = lambda request, client_address: None  # no tracebacks
             open_browser(authorize_url(ep, cfg, state, challenge))
