@@ -1,0 +1,26 @@
+# Copy to ~/Library/Application Support/nicu-dashboard/config.toml
+# (or point NICU_CONFIG at your own file).
+
+# Defaults to ~/Library/Application Support/nicu-dashboard
+# data_dir = "~/Library/Application Support/nicu-dashboard"
+keychain_service = "nicu-dashboard"
+
+[fhir]
+base_url = "https://apiservices.sutterhealth.org/ifs/api/FHIR/R4/"
+client_id = "YOUR-CLIENT-ID"
+redirect_uri = "http://localhost:8765/callback"
+scopes = "openid fhirUser launch/patient offline_access patient/*.read"
+
+[[patients]]
+key = "twin_a"
+label = "Twin A"
+birth_date = 2026-01-01
+ga_weeks = 32
+ga_days = 0
+
+[[patients]]
+key = "twin_b"
+label = "Twin B"
+birth_date = 2026-01-01
+ga_weeks = 32
+ga_days = 0
