@@ -21,6 +21,7 @@ Edit the copied config: set `client_id` and the patients' details. Config path r
 - Public repo: no family names, emails, addresses, birth dates or domain in any committed file. Use placeholders such as "Twin A".
 - Secrets (OAuth tokens) live only in the macOS Keychain. They are never printed, logged or written to disk.
 - Logs and stored error fields hold counts, ids, resource types, HTTP status codes and exception class names only, never content or values.
+- Patient `key`s appear in probe output, which gets shared. Keys must not be names; use `twin_a` / `twin_b`.
 - All `config*.toml` files except `config.example.toml` are git-ignored.
 - The database lives at `<data_dir>/nicu.db`, outside the repo.
 - Every sync pulls everything for each patient (no date filters), which for newborns is everything since birth.

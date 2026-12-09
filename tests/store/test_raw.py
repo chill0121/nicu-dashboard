@@ -70,3 +70,19 @@ def test_latest_resources_one_row_per_id_on_timestamp_tie(tmp_path):
     latest = latest_resources(conn, "twin_a", "Observation")
     assert len(latest) == 1
     assert latest[0]["text"]["div"] == "b"
+
+
+def test_data_dir_and_db_file_are_private(tmp_path):
+    import os
+    import stat
+
+    from nicu.store.db import connect
+
+    d = tmp_path / "data"
+    d.mkdir(mode=0o755)
+    connect(d).close()
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(d / "nicu.db").st_mode) == 0o600
+    new = tmp_path / "fresh" / "sub"
+    connect(new).close()
+    assert stat.S_IMODE(os.stat(new).st_mode) == 0o700

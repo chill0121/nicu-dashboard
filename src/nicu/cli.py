@@ -8,10 +8,12 @@ from pathlib import Path
 import httpx
 
 from nicu.config import Config, ConfigError, load_config
-from nicu.fhir.oauth import run_local_login
+from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
+from nicu.tools.probe import build_probe, format_probe
+from nicu.tools.shape import shape_dump
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -22,7 +24,9 @@ def _parser() -> argparse.ArgumentParser:
     sync = sub.add_parser("sync", help="pull everything for every patient")
     wipe = sub.add_parser("wipe", help="delete the local database and tokens")
     wipe.add_argument("--yes", action="store_true")
-    for p in (auth, sync, wipe):
+    probe = sub.add_parser("probe", help="counts-only status report")
+    shape = sub.add_parser("shape-dump", help="redacted JSON structure of stored data")
+    for p in (auth, sync, wipe, probe, shape):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -32,11 +36,30 @@ def _cmd_auth(cfg: Config, args) -> int:
     if patient is None:
         print("Unknown patient key.")
         return 2
+    store = TokenStore(cfg.keychain_service)
+    previous = store.load(patient.key)
     try:
-        run_local_login(cfg.fhir, TokenStore(cfg.keychain_service), patient.key)
+        tokens = run_local_login(cfg.fhir, store, patient.key)
+    except LoginError as exc:  # project-authored message, safe to print
+        print(f"Authorization failed: {exc}")
+        return 1
     except Exception as exc:  # noqa: BLE001 - class name only
         print(f"Authorization failed ({type(exc).__name__}).")
         return 1
+    for other in cfg.patients:
+        if other.key == patient.key:
+            continue
+        theirs = store.load(other.key)
+        if theirs is not None and theirs.patient_fhir_id == tokens.patient_fhir_id:
+            if previous is not None:
+                store.save(patient.key, previous)
+            else:
+                store.delete(patient.key)
+            print(
+                f"This is the same patient as {other.key}. "
+                "Run auth again and pick the other twin."
+            )
+            return 1
     print(f"Authorized {patient.label}.")
     return 0
 
@@ -90,6 +113,19 @@ def _cmd_wipe(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_probe(cfg: Config, args) -> int:
+    conn = connect(cfg.data_dir)
+    report = build_probe(conn, TokenStore(cfg.keychain_service), cfg, datetime.now(UTC))
+    print(format_probe(report))
+    return 0
+
+
+def _cmd_shape_dump(cfg: Config, args) -> int:
+    conn = connect(cfg.data_dir)
+    print(json.dumps(shape_dump(conn, cfg), indent=2, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -97,7 +133,14 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}")
         return 2
-    return {"auth": _cmd_auth, "sync": _cmd_sync, "wipe": _cmd_wipe}[args.command](cfg, args)
+    commands = {
+        "auth": _cmd_auth,
+        "sync": _cmd_sync,
+        "wipe": _cmd_wipe,
+        "probe": _cmd_probe,
+        "shape-dump": _cmd_shape_dump,
+    }
+    return commands[args.command](cfg, args)
 
 
 if __name__ == "__main__":

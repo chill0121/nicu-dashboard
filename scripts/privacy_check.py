@@ -62,7 +62,7 @@ def config_values(paths: list[Path], example: Path | None = None) -> dict[str, s
                 continue
             if isinstance(v, date):
                 text = v.isoformat()
-            elif isinstance(v, str) and len(v) >= 4:
+            elif isinstance(v, str) and len(v) >= 2:
                 text = v
             else:
                 continue
@@ -70,12 +70,19 @@ def config_values(paths: list[Path], example: Path | None = None) -> dict[str, s
     return values
 
 
+def _matches(value: str, lowered_text: str) -> bool:
+    """Values under 4 chars match whole words only (so "Mia" skips "anemia")."""
+    if len(value) < 4:
+        return re.search(rf"\b{re.escape(value.lower())}\b", lowered_text) is not None
+    return value.lower() in lowered_text
+
+
 def find_violations(files: dict[str, str], values: dict[str, str]) -> list[Violation]:
     found = []
     for path, text in files.items():
         lowered = text.lower()
         for value, label in values.items():
-            if value.lower() in lowered:
+            if _matches(value, lowered):
                 found.append(Violation(path, f"config value {label}"))
         if any(m.group(1).lower() not in EMAIL_ALLOW for m in EMAIL_RE.finditer(text)):
             found.append(Violation(path, "email address"))

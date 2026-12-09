@@ -120,8 +120,8 @@ nicu-dashboard/
   - `test_public_keys_ignored`: a config with only `base_url`/`redirect_uri`/`scopes` → `config_values` returns `{}`.
   - `test_short_values_ignored`: `"Al"` is not collected.
   - `test_birth_date_collected_as_iso`: a TOML date `2026-03-04` is collected as `"2026-03-04"`.
-  - `test_email_flagged_except_allowlist`: `a@gmail.com` is flagged. `x@example.com`, `123+me@users.noreply.github.com` and `noreply@anthropic.com` are not.
-  - `test_street_address_flagged`: `"1234 Oak Street"` and `"55 Elm Ave"` are flagged; `"see section 2 Street"` is not (the pattern needs number + capitalized word + street suffix).
+  - `test_email_flagged_except_allowlist`: a gmail.com address is flagged; addresses at the allowlisted domains (example.com, users.noreply.github.com, anthropic.com) are not. The test builds its sample addresses by string concatenation so the guard doesn't flag the test file itself.
+  - `test_street_address_flagged`: "number + capitalized street name + Street/Ave" samples are flagged; `"see section 2 Street"` is not (the pattern needs number + capitalized word + street suffix). Samples are built by concatenation, as above.
 - [ ] **Step 2:** Run `.venv/bin/pytest tests/test_privacy_check.py -v`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Address regex: `\b\d{1,5}\s+[A-Z][a-z]+\s+(Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct)\b`. Email allowlist domains: `example.com`, `example.org`, `users.noreply.github.com`, `anthropic.com`.
 - [ ] **Step 4:** Run `.venv/bin/pytest tests/test_privacy_check.py -v`. Expected: PASS.
@@ -324,8 +324,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
     - `note_types`: `DocumentReference.type.coding[0].display` or `"(none)"` → count
     - `note_content_types`: attachment contentType → count
     - `newest_note_age_hours`: from `DocumentReference.date`, rounded to 0.1
-    - `median_note_release_lag_hours`: median of (`first_seen` − `DocumentReference.date`) over notes first seen in any run after the patient's first successful run; `None` if there are none yet
-    - `token`: `{present: bool, has_refresh_token: bool, access_expires_in_min: int, extra_expiry_days: dict}`
+    - `median_note_release_lag_hours_upper`: median of (`first_seen` − `DocumentReference.date`) over notes first seen in any run after the patient's first *finished* successful run; `None` if there are none yet
+    - `median_note_release_lag_hours_lower`: the same notes, using the previous finished successful run's `finished_at` instead of `first_seen` (floored at 0)
+    - `median_sync_interval_hours`: median gap between finished successful runs
+    - `token`: `{present: bool, has_refresh_token: bool, access_expires_in_min: int, token_lifetimes_at_issue_days: dict}`
+  - Codes in the shape dump are kept only on the measurement, lab, note-type and encounter paths (`CODE_KEEP_PATHS`); everywhere else they become `"<code>"` (final-review fix).
   - `format_probe(report: dict) -> str`: plain text; uses the patient *key* (`twin_a`), not the label.
   - `shape_of(value) -> object` and `merge_shapes(a, b) -> object`:
     - dicts keep keys and recurse
@@ -384,11 +387,11 @@ The agent never runs these commands and never reads their output files.
 - [ ] **Step 1 (parent):** Move the app toward production in fhir.epic.com (the production client ID and its activation for Sutter Health). Note how long activation takes.
 - [ ] **Step 2 (parent):** Copy `config.example.toml` to `~/Library/Application Support/nicu-dashboard/config.toml`. Fill in the production client ID and the twins' labels, birth dates and gestational ages. Run `scripts/install-hooks.sh` if you haven't already.
 - [ ] **Step 3 (parent):** For each twin, run `.venv/bin/nicu auth twin_a` (then `twin_b`) and log in with the MyChart account that has proxy access. Pick that twin on Epic's patient-selection screen, and choose the longest access duration offered.
-- [ ] **Step 4 (parent):** Run `.venv/bin/nicu sync`, then `.venv/bin/nicu probe`. Repeat `sync` + `probe` at least once more over the next 1–2 days, so the release lag gets measured.
-- [ ] **Step 5 (parent):** Run `.venv/bin/nicu shape-dump > out/shape.json`. **Read it.** It should contain only field names, `"<str>"`-style placeholders, code systems, codes and content types. If anything looks like a name, a date or sentence text, stop and report "the shape dump leaked at <field name>" instead of sharing it.
+- [ ] **Step 4 (parent):** Run `.venv/bin/nicu sync`, then `.venv/bin/nicu probe`. Repeat `sync` roughly every hour while you're at the Mac over the next 1–2 days (at least 4–5 syncs spread out), then run `probe`. Release lag is measured between syncs, so spacing them about an hour apart keeps the measurement accurate. `probe` reports an upper bound, a lower bound and the sync interval.
+- [ ] **Step 5 (parent):** Run `.venv/bin/nicu shape-dump > out/shape.json`. **Read it.** It should contain only field names, `"<str>"` / `"<code>"` / `"<key>"` placeholders, code systems, content types, and codes for measurements, labs, note types and encounter types. Diagnosis, medication and procedure codes are replaced with `"<code>"`. If anything looks like a name, a date or sentence text, stop and report "the shape dump leaked at <field name>" instead of sharing it.
 - [ ] **Step 6 (parent → agent):** Share the `probe` output and, if clean, `out/shape.json`.
 - [ ] **Step 7 (agent + parent): Decision.**
-  - **GO** if, for each twin, the notes count > 0, progress-note types are present, and the median release lag is ≤ about 24 h (or the newest note age is consistently < 24 h when the lag isn't measurable yet).
+  - **GO** if, for each twin, the notes count > 0, progress-note types are present, and the median release lag is ≤ about 24 h, judged on the lower bound when the sync interval is long (or the newest note age is consistently < 24 h when the lag isn't measurable yet).
   - **STOP and rethink** if notes are missing or consistently later than that.
   - Also record whether the access lifetime is days or months; that decides whether the spec §6.2 phone re-login gets added.
   - Write `docs/decisions/2026-12-xx-go-no-go.md` with counts, types and lag only. Then write Plan 2 (normalization → notes AI → follow-ups → pages) from the shape dump.

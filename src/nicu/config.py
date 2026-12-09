@@ -66,8 +66,11 @@ def load_config(path: Path | None = None) -> Config:
     fhir_raw = raw.get("fhir")
     if not isinstance(fhir_raw, dict):
         raise ConfigError("missing config section: fhir")
+    base_url = _get(fhir_raw, "base_url", str, "fhir")
+    if not base_url.endswith("/"):
+        base_url += "/"  # endpoints are built by plain concatenation
     fhir = FhirConfig(
-        base_url=_get(fhir_raw, "base_url", str, "fhir"),
+        base_url=base_url,
         client_id=_get(fhir_raw, "client_id", str, "fhir"),
         redirect_uri=_get(fhir_raw, "redirect_uri", str, "fhir"),
         scopes=_get(fhir_raw, "scopes", str, "fhir"),

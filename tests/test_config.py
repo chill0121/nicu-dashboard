@@ -37,3 +37,14 @@ def test_duplicate_patient_keys_rejected(tmp_path):
     f.write_text(EXAMPLE.read_text().replace("twin_b", "twin_a"))
     with pytest.raises(ConfigError):
         load_config(f)
+
+
+def test_base_url_gets_trailing_slash(tmp_path):
+    text = Path(__file__).resolve().parents[1].joinpath("config.example.toml").read_text()
+    import re
+
+    text = re.sub(r'(base_url\s*=\s*"[^"]*?)/?"', r'\1"', text, count=1)
+    p = tmp_path / "c.toml"
+    p.write_text(text)
+    assert load_config(p).fhir.base_url.endswith("/")
+    assert not load_config(p).fhir.base_url.endswith("//")

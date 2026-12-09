@@ -125,6 +125,11 @@ def test_tokenset_repr_masks_tokens():
     assert "REFRESH-SECRET" not in r
 
 
+def test_tokenset_repr_masks_patient_id():
+    t = _tokens()
+    assert "P1" not in repr(t)
+
+
 def test_token_store_roundtrip_and_delete(memory_keyring):
     store = TokenStore("svc-test")
     assert store.load("twin-a") is None
@@ -152,6 +157,9 @@ class _FakeServer:
 
         if not _FakeServer.paths:
             return
+        if _FakeServer.paths[0] == "IDLE":
+            _FakeServer.paths.pop(0)
+            raise TimeoutError("idle connection")  # what StreamRequestHandler.setup raises
         h = object.__new__(self.handler_cls)
         h.path = _FakeServer.paths.pop(0)
         h.rfile, h.wfile = io.BytesIO(), io.BytesIO()
@@ -205,6 +213,51 @@ def test_run_local_login_saves_tokens_and_shows_neutral_page(
     assert "You can close this tab" in page
     for secret in ("ACC-LOGIN", "REF-LOGIN", "PAT-LOGIN", "CODE1"):
         assert secret not in page
+
+
+@respx.mock
+def test_idle_connection_is_ignored_and_real_callback_served(monkeypatch, memory_keyring):
+    respx.post(EP.token).respond(
+        200, json={"access_token": "A", "expires_in": 60, "patient": "P", "scope": "s"}
+    )
+    tokens, _ = _run_login(
+        monkeypatch, ["IDLE", "IDLE", "/callback?code=C&state=STATE"], memory_keyring
+    )
+    assert tokens.patient_fhir_id == "P"
+    assert _FakeServer.instances[0].handler_cls.timeout == 10  # idle sockets time out
+
+
+def test_overall_deadline_still_honored_with_idle_connections(monkeypatch, memory_keyring):
+    from nicu.fhir import oauth
+
+    clock = iter(range(0, 100000, 100))  # each monotonic() call advances 100 s
+    monkeypatch.setattr(oauth.time, "monotonic", lambda: next(clock))
+    with pytest.raises(oauth.LoginError, match="timed out"):
+        _run_login(monkeypatch, ["IDLE"] * 50, memory_keyring)
+
+
+@respx.mock
+def test_missing_patient_in_token_response_saves_nothing(monkeypatch, memory_keyring):
+    from nicu.fhir.oauth import LoginError
+
+    respx.post(EP.token).respond(
+        200, json={"access_token": "A", "expires_in": 60, "scope": "s"}
+    )
+    with pytest.raises(LoginError, match="no patient selected"):
+        _run_login(monkeypatch, ["/callback?code=C&state=STATE"], memory_keyring)
+    assert TokenStore("svc-login").load("k") is None
+
+
+@respx.mock
+def test_token_http_error_reports_step_and_status_only(monkeypatch, memory_keyring):
+    from nicu.fhir.oauth import LoginError
+
+    respx.post(EP.token).respond(500, text="BODY-SENTINEL")
+    with pytest.raises(LoginError) as ei:
+        _run_login(monkeypatch, ["/callback?code=C&state=STATE"], memory_keyring)
+    msg = str(ei.value)
+    assert "token exchange" in msg and "500" in msg and "HTTPStatusError" in msg
+    assert "BODY-SENTINEL" not in msg and "fhir.example.test" not in msg
 
 
 def test_run_local_login_error_param_not_in_message(monkeypatch, memory_keyring):

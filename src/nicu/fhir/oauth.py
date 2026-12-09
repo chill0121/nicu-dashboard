@@ -11,6 +11,7 @@ import time
 import urllib.parse
 import webbrowser
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -32,6 +33,17 @@ class LoginError(Exception):
     """The interactive login did not complete."""
 
 
+@contextmanager
+def _step(name: str):
+    """Turn an HTTP status error into a LoginError naming the step and status only."""
+    try:
+        yield
+    except httpx.HTTPStatusError as exc:
+        raise LoginError(
+            f"HTTPStatusError during {name} (HTTP {exc.response.status_code})"
+        ) from None
+
+
 @dataclass(frozen=True)
 class SmartEndpoints:
     authorize: str
@@ -43,7 +55,8 @@ def discover(http: httpx.Client, base_url: str) -> SmartEndpoints:
         f"{base_url}.well-known/smart-configuration",
         headers={"Accept": "application/json"},
     )
-    resp.raise_for_status()
+    with _step("discovery"):
+        resp.raise_for_status()
     body = resp.json()
     return SmartEndpoints(
         authorize=body["authorization_endpoint"], token=body["token_endpoint"]
@@ -160,6 +173,10 @@ def run_local_login(
     result: dict[str, str] = {}
 
     class Handler(BaseHTTPRequestHandler):
+        # Applied to the connection socket in StreamRequestHandler.setup, so an idle
+        # connection (e.g. a browser preconnect) cannot block the login loop.
+        timeout = 10
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path != callback_path:
@@ -188,12 +205,16 @@ def run_local_login(
         server = HTTPServer(("127.0.0.1", redirect.port), Handler)
         try:
             server.timeout = 1.0
+            server.handle_error = lambda request, client_address: None  # no tracebacks
             open_browser(authorize_url(ep, cfg, state, challenge))
             deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
             while "done" not in result:
                 if time.monotonic() >= deadline:
                     raise LoginError("login timed out after 5 minutes")
-                server.handle_request()
+                try:
+                    server.handle_request()
+                except OSError:  # includes socket timeouts from idle connections
+                    continue
         finally:
             server.server_close()
 
@@ -205,7 +226,10 @@ def run_local_login(
         code = result.get("code")
         if not code:
             raise LoginError("OAuth callback had no code")
-        tokens = exchange_code(http, ep, cfg, code, verifier, datetime.now(UTC))
+        with _step("token exchange"):
+            tokens = exchange_code(http, ep, cfg, code, verifier, datetime.now(UTC))
+        if not tokens.patient_fhir_id:
+            raise LoginError("no patient selected")
     store.save(patient_key, tokens)
     return tokens
 

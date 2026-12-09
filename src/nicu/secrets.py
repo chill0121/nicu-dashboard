@@ -21,7 +21,7 @@ class TokenSet:
             f"TokenSet(access_token='***', "
             f"refresh_token={'***' if self.refresh_token else None}, "
             f"expires_at={self.expires_at.isoformat()}, "
-            f"patient_fhir_id={self.patient_fhir_id!r}, scope={self.scope!r})"
+            f"patient_fhir_id='***', scope={self.scope!r})"
         )
 
 

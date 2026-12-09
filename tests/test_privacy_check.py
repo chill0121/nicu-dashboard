@@ -25,10 +25,25 @@ def test_public_keys_ignored(tmp_path):
     assert pc.config_values([p]) == {}
 
 
-def test_short_values_ignored(tmp_path):
+def test_one_char_values_ignored_two_and_up_collected(tmp_path):
     p = tmp_path / "config.toml"
-    p.write_text('[[patients]]\nlabel = "Al"\n')
+    p.write_text('[[patients]]\nlabel = "A"\n')
     assert pc.config_values([p]) == {}
+    p.write_text('[[patients]]\nlabel = "Al"\n')
+    assert pc.config_values([p]) == {"Al": "patients[0].label"}
+
+
+def test_short_values_match_whole_words_only():
+    vals = {"Mia": "patients[0].label"}
+    assert pc.find_violations({"a": "She has anemia."}, vals) == []
+    assert pc.find_violations({"a": "Miami"}, vals) == []
+    assert len(pc.find_violations({"a": "baby mia, 3 days"}, vals)) == 1
+    assert len(pc.find_violations({"a": "(MIA)"}, vals)) == 1
+
+
+def test_four_char_values_still_substring_match():
+    vals = {"Rose": "patients[0].label"}
+    assert len(pc.find_violations({"a": "primrose"}, vals)) == 1
 
 
 def test_birth_date_collected_as_iso(tmp_path):

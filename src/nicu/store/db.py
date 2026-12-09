@@ -1,5 +1,6 @@
 """Database connection and schema."""
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -36,8 +37,13 @@ CREATE TABLE IF NOT EXISTS sync_patient_results (
 
 
 def connect(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(data_dir / "nicu.db")
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(data_dir, 0o700)
+    db_path = data_dir / "nicu.db"
+    if not db_path.exists():
+        os.close(os.open(db_path, os.O_CREAT | os.O_WRONLY, 0o600))
+    os.chmod(db_path, 0o600)
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
