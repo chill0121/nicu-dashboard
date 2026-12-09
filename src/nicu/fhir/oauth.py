@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import httpx
 
 from nicu.config import FhirConfig
+from nicu.fhir.client_auth import ASSERTION_TYPE, SigningKeyStore, client_assertion
 from nicu.secrets import TokenSet, TokenStore
 
 LOGIN_TIMEOUT_SECONDS = 300
@@ -108,6 +109,28 @@ def _tokenset_from_response(
     )
 
 
+def _with_assertion(form: dict, assertion: str | None) -> dict:
+    if assertion is not None:
+        form["client_assertion_type"] = ASSERTION_TYPE
+        form["client_assertion"] = assertion
+    return form
+
+
+def _fresh_assertion(
+    cfg: FhirConfig,
+    ep: SmartEndpoints,
+    signing_keys: SigningKeyStore | None,
+    now: datetime,
+) -> str | None:
+    """A new signed assertion (fresh jti, iat) for one token request, or None."""
+    if cfg.client_auth != "private_key_jwt":
+        return None
+    pem = signing_keys.load() if signing_keys is not None else None
+    if not pem:
+        raise LoginError("no signing key; run nicu keygen")
+    return client_assertion(pem, cfg.client_id, ep.token, now)
+
+
 def exchange_code(
     http: httpx.Client,
     ep: SmartEndpoints,
@@ -115,16 +138,20 @@ def exchange_code(
     code: str,
     verifier: str,
     now: datetime,
+    assertion: str | None = None,
 ) -> TokenSet:
     resp = http.post(
         ep.token,
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": cfg.redirect_uri,
-            "client_id": cfg.client_id,
-            "code_verifier": verifier,
-        },
+        data=_with_assertion(
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": cfg.redirect_uri,
+                "client_id": cfg.client_id,
+                "code_verifier": verifier,
+            },
+            assertion,
+        ),
         headers={"Accept": "application/json"},
     )
     resp.raise_for_status()
@@ -137,16 +164,20 @@ def refresh(
     cfg: FhirConfig,
     tokens: TokenSet,
     now: datetime,
+    assertion: str | None = None,
 ) -> TokenSet:
     if not tokens.refresh_token:
         raise AuthExpired("no refresh token available")
     resp = http.post(
         ep.token,
-        data={
-            "grant_type": "refresh_token",
-            "refresh_token": tokens.refresh_token,
-            "client_id": cfg.client_id,
-        },
+        data=_with_assertion(
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": tokens.refresh_token,
+                "client_id": cfg.client_id,
+            },
+            assertion,
+        ),
         headers={"Accept": "application/json"},
     )
     if resp.status_code in (400, 401):
@@ -163,12 +194,17 @@ def run_local_login(
     store: TokenStore,
     patient_key: str,
     open_browser: Callable[[str], object] = webbrowser.open,
+    signing_keys: SigningKeyStore | None = None,
 ) -> TokenSet:
     """Interactive login: serve exactly one OAuth callback on 127.0.0.1."""
     redirect = urllib.parse.urlparse(cfg.redirect_uri)
     if redirect.hostname not in ("127.0.0.1", "localhost") or not redirect.port:
         raise LoginError("redirect_uri must be http://127.0.0.1:<port>/<path>")
     callback_path = redirect.path or "/"
+    if cfg.client_auth == "private_key_jwt" and not (
+        signing_keys is not None and signing_keys.load()
+    ):
+        raise LoginError("no signing key; run nicu keygen")  # fail before the browser opens
 
     result: dict[str, str] = {}
 
@@ -227,7 +263,16 @@ def run_local_login(
         if not code:
             raise LoginError("OAuth callback had no code")
         with _step("token exchange"):
-            tokens = exchange_code(http, ep, cfg, code, verifier, datetime.now(UTC))
+            now = datetime.now(UTC)
+            tokens = exchange_code(
+                http,
+                ep,
+                cfg,
+                code,
+                verifier,
+                now,
+                assertion=_fresh_assertion(cfg, ep, signing_keys, now),
+            )
         if not tokens.patient_fhir_id:
             raise LoginError("no patient selected")
     store.save(patient_key, tokens)
@@ -243,6 +288,7 @@ class TokenManager:
         cfg: FhirConfig,
         http: httpx.Client,
         now: Callable[[], datetime],
+        signing_keys: SigningKeyStore | None = None,
     ):
         self._store = store
         self._key = patient_key
@@ -250,6 +296,7 @@ class TokenManager:
         self._cfg = cfg
         self._http = http
         self._now = now
+        self._signing_keys = signing_keys
         self._lock = threading.Lock()
 
     def _load(self) -> TokenSet:
@@ -271,6 +318,8 @@ class TokenManager:
             return self._refresh(self._load()).access_token
 
     def _refresh(self, tokens: TokenSet) -> TokenSet:
-        new = refresh(self._http, self._ep, self._cfg, tokens, self._now())
-        self._store.save(self._key, new)
+        now = self._now()
+        assertion = _fresh_assertion(self._cfg, self._ep, self._signing_keys, now)
+        new = refresh(self._http, self._ep, self._cfg, tokens, now, assertion=assertion)
+        self._store.save(self._key, new)  # rolling: persist before the caller uses it
         return new

@@ -9,6 +9,7 @@ from pathlib import Path
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/nicu-dashboard"
 DEFAULT_CONFIG_PATH = DEFAULT_DATA_DIR / "config.toml"
 DEFAULT_KEYCHAIN_SERVICE = "nicu-dashboard"
+CLIENT_AUTH_MODES = ("none", "private_key_jwt")
 
 
 class ConfigError(Exception):
@@ -30,6 +31,7 @@ class FhirConfig:
     client_id: str
     redirect_uri: str
     scopes: str
+    client_auth: str = "none"
 
 
 @dataclass(frozen=True)
@@ -69,11 +71,17 @@ def load_config(path: Path | None = None) -> Config:
     base_url = _get(fhir_raw, "base_url", str, "fhir")
     if not base_url.endswith("/"):
         base_url += "/"  # endpoints are built by plain concatenation
+    client_auth = fhir_raw.get("client_auth", "none")
+    if not isinstance(client_auth, str) or client_auth not in CLIENT_AUTH_MODES:
+        raise ConfigError(
+            "config key fhir.client_auth must be one of: " + ", ".join(CLIENT_AUTH_MODES)
+        )
     fhir = FhirConfig(
         base_url=base_url,
         client_id=_get(fhir_raw, "client_id", str, "fhir"),
         redirect_uri=_get(fhir_raw, "redirect_uri", str, "fhir"),
         scopes=_get(fhir_raw, "scopes", str, "fhir"),
+        client_auth=client_auth,
     )
 
     patients_raw = raw.get("patients")
@@ -92,6 +100,8 @@ def load_config(path: Path | None = None) -> Config:
             )
         )
     keys = [p.key for p in patients]
+    if any(k.startswith("__") for k in keys):
+        raise ConfigError("patients.key must not start with '__' (reserved)")
     if len(set(keys)) != len(keys):
         raise ConfigError("duplicate patients.key values")
 

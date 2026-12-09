@@ -13,8 +13,39 @@ class Change(StrEnum):
     UNCHANGED = "unchanged"
 
 
+# Sub-extensions Epic restamps on every read; ignored for change detection only.
+VOLATILE_SUBEXTENSIONS = {
+    (
+        "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication-adherence",
+        "dateAsserted",
+    )
+}
+
+
+def _strip_volatile(extensions: list) -> list:
+    out = []
+    for ext in extensions:
+        if not isinstance(ext, dict):
+            out.append(ext)
+            continue
+        subs = ext.get("extension")
+        if isinstance(subs, list):
+            kept = [
+                s
+                for s in subs
+                if not (
+                    isinstance(s, dict) and (ext.get("url"), s.get("url")) in VOLATILE_SUBEXTENSIONS
+                )
+            ]
+            ext = {**ext, "extension": kept}
+        out.append(ext)
+    return out
+
+
 def content_hash(resource: dict) -> str:
     body = {k: v for k, v in resource.items() if k != "meta"}
+    if isinstance(body.get("extension"), list):  # copy; the stored JSON is untouched
+        body["extension"] = _strip_volatile(body["extension"])
     text = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 

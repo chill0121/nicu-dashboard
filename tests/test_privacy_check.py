@@ -25,6 +25,16 @@ def test_public_keys_ignored(tmp_path):
     assert pc.config_values([p]) == {}
 
 
+def test_client_auth_and_patient_keys_are_public(tmp_path):
+    # client_auth is an enum; patient keys must not be names (they appear in shared probe output).
+    p = tmp_path / "config.toml"
+    p.write_text(
+        '[fhir]\nclient_auth = "private_key_jwt"\n'
+        '[[patients]]\nkey = "sandbox_1"\nlabel = "Rosalind"\n'
+    )
+    assert set(pc.config_values([p])) == {"Rosalind"}
+
+
 def test_one_char_values_ignored_two_and_up_collected(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text('[[patients]]\nlabel = "A"\n')

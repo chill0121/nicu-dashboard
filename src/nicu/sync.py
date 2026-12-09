@@ -9,6 +9,7 @@ import httpx
 
 from nicu.config import Config
 from nicu.fhir.client import FhirClient
+from nicu.fhir.client_auth import SigningKeyStore
 from nicu.fhir.oauth import AuthExpired, TokenManager, discover
 from nicu.fhir.pull import pull_patient
 from nicu.secrets import TokenStore
@@ -46,7 +47,15 @@ def _sync_patient(cfg, conn, store, http, endpoints, key, now) -> PatientResult:
         tokens = store.load(key)
         if tokens is None:
             return PatientResult(status="auth_expired")
-        manager = TokenManager(store, key, endpoints, cfg.fhir, http, now)
+        manager = TokenManager(
+            store,
+            key,
+            endpoints,
+            cfg.fhir,
+            http,
+            now,
+            signing_keys=SigningKeyStore(cfg.keychain_service),
+        )
         client = FhirClient(http, cfg.fhir.base_url, manager)
         pulled = pull_patient(client, tokens.patient_fhir_id)
         counts: Counter[str] = Counter()

@@ -1,6 +1,6 @@
 # nicu-dashboard
 
-A personal dashboard for twins in the NICU. It pulls each patient's records from the Sutter Health Epic FHIR API (SMART standalone launch, public client, PKCE) into a local SQLite database and presents them for review.
+A personal dashboard for twins in the NICU. It pulls each patient's records from the Sutter Health Epic FHIR API (SMART standalone launch, PKCE, confidential client via private_key_jwt) into a local SQLite database and presents them for review.
 
 ## Setup
 
@@ -25,6 +25,18 @@ Edit the copied config: set `client_id` and the patients' details. Config path r
 - All `config*.toml` files except `config.example.toml` are git-ignored.
 - The database lives at `<data_dir>/nicu.db`, outside the repo.
 - Every sync pulls everything for each patient (no date filters), which for newborns is everything since birth.
+
+## Confidential client setup
+
+Epic only issues refresh tokens to confidential clients. The app proves its identity by signing a JWT (`private_key_jwt`, RS384) with a private key kept in the macOS Keychain; Epic checks it against a public JWKS hosted on GitHub Pages.
+
+1. `.venv/bin/nicu keygen` creates the key in the Keychain and writes the public JWKS to `docs/jwks.json` (use `--export` to rewrite it from the stored key, `--force` to replace the key).
+2. Commit `docs/jwks.json` (public members only; the private key never leaves the Keychain).
+3. Enable GitHub Pages for the repo from the `/docs` folder.
+4. Paste `https://<user>.github.io/nicu-dashboard/jwks.json` into both JWK Set URL fields (non-production and production) of the Epic app and save.
+5. Set `client_auth = "private_key_jwt"` under `[fhir]` in your config, then run `nicu auth <patient_key>` again.
+
+`nicu wipe` keeps the signing key, since it is not patient data.
 
 ## Sandbox vs real configs
 

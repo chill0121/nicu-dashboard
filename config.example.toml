@@ -10,6 +10,8 @@ base_url = "https://apiservices.sutterhealth.org/ifs/api/FHIR/R4/"
 client_id = "YOUR-CLIENT-ID"
 redirect_uri = "http://localhost:8765/callback"
 scopes = "openid fhirUser launch/patient offline_access patient/*.read"
+# Confidential client (Epic only issues refresh tokens to these). See README.
+# client_auth = "private_key_jwt"   # default: "none"
 
 [[patients]]
 key = "twin_a"

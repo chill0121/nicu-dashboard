@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 
 from nicu.config import Config, ConfigError, load_config
+from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
 from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
@@ -26,7 +27,13 @@ def _parser() -> argparse.ArgumentParser:
     wipe.add_argument("--yes", action="store_true")
     probe = sub.add_parser("probe", help="counts-only status report")
     shape = sub.add_parser("shape-dump", help="redacted JSON structure of stored data")
-    for p in (auth, sync, wipe, probe, shape):
+    keygen = sub.add_parser("keygen", help="create the confidential-client signing key")
+    keygen.add_argument("--force", action="store_true", help="replace an existing key")
+    keygen.add_argument(
+        "--export", action="store_true", help="rewrite the JWKS from the stored key"
+    )
+    keygen.add_argument("--out", type=Path, default=Path("docs/jwks.json"))
+    for p in (auth, sync, wipe, probe, shape, keygen):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -39,7 +46,9 @@ def _cmd_auth(cfg: Config, args) -> int:
     store = TokenStore(cfg.keychain_service)
     previous = store.load(patient.key)
     try:
-        tokens = run_local_login(cfg.fhir, store, patient.key)
+        tokens = run_local_login(
+            cfg.fhir, store, patient.key, signing_keys=SigningKeyStore(cfg.keychain_service)
+        )
     except LoginError as exc:  # project-authored message, safe to print
         print(f"Authorization failed: {exc}")
         return 1
@@ -110,6 +119,37 @@ def _cmd_wipe(cfg: Config, args) -> int:
     for p in cfg.patients:
         store.delete(p.key)
     print(f"Deleted {len(db_files)} database file(s) and {len(cfg.patients)} token entries.")
+    print("The client signing key was kept (it is not patient data).")
+    return 0
+
+
+def _write_jwks(pem: str, out: Path) -> str:
+    doc = jwks_document(pem)  # public members only
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=2) + "\n")
+    return doc["keys"][0]["kid"]
+
+
+def _cmd_keygen(cfg: Config, args) -> int:
+    keys = SigningKeyStore(cfg.keychain_service)
+    existing = keys.load()
+    if args.export:
+        if existing is None:
+            print("No signing key stored; run nicu keygen first.")
+            return 1
+        kid = _write_jwks(existing, args.out)
+        print(f"Wrote {args.out} (kid {kid}).")
+        return 0
+    if existing is not None and not args.force:
+        print("A signing key already exists. Re-run with --force to replace it.")
+        return 1
+    pem, jwk = generate_signing_key()
+    keys.save(pem)
+    _write_jwks(pem, args.out)
+    print(f"Signing key stored in the Keychain. kid: {jwk['kid']}")
+    print(f"Public JWKS written to {args.out}.")
+    print("Next: commit it, publish via GitHub Pages, paste the JWKS URL into the Epic")
+    print("app's JWK Set URL fields, then set client_auth = \"private_key_jwt\".")
     return 0
 
 
@@ -137,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         "auth": _cmd_auth,
         "sync": _cmd_sync,
         "wipe": _cmd_wipe,
+        "keygen": _cmd_keygen,
         "probe": _cmd_probe,
         "shape-dump": _cmd_shape_dump,
     }

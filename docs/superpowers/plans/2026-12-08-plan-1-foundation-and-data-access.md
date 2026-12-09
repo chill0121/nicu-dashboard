@@ -380,6 +380,36 @@ Sandbox data is fake, so the agent may read its output.
 - [ ] **Step 5 (agent):** Run `sync` a second time. Expected: `new == 0` and everything `unchanged` (change detection is stable on real Epic responses).
 - [ ] **Step 6 (agent):** Record the findings in `docs/decisions/2026-12-xx-sandbox-findings.md`: which queries returned data, which were unavailable, the scopes that worked, and the token lifetime fields seen. Sandbox only.
 
+### Task 8b: Confidential client (private_key_jwt) and the sandbox findings
+
+Added after the first sandbox run (2026-12-09), which found:
+- Epic issues **no refresh token to a public client**. The app is now a confidential client with Persistent Access and rolling refresh tokens. Production only offers a JWK Set URL, so both environments use `private_key_jwt` (RS384).
+- A MedicationRequest's US Core medication-adherence extension carries a `dateAsserted` stamp that changes on every read. It caused a false CHANGED.
+
+**Files:**
+- Create: `src/nicu/fhir/client_auth.py`, `tests/fhir/test_client_auth.py`
+- Modify: `pyproject.toml` (add `PyJWT[crypto]`, `cryptography`), `src/nicu/config.py` (`client_auth`), `src/nicu/fhir/oauth.py`, `src/nicu/cli.py` (`keygen`), `src/nicu/store/raw.py` (volatile fields), `config.example.toml`, `README.md`
+- Test: `tests/fhir/test_client_auth.py`, `tests/fhir/test_oauth.py`, `tests/store/test_raw.py`, `tests/test_config.py`, `tests/test_cli_keygen.py`
+
+**Interfaces:**
+- `FhirConfig` gains `client_auth: str`, either `"none"` (default, current behavior) or `"private_key_jwt"`. Any other value → `ConfigError` naming `fhir.client_auth`.
+- `client_auth.py`:
+  - `SIGNING_KEY_ACCOUNT = "__client_signing_key__"` (a Keychain account under `cfg.keychain_service`; config rejects patient keys starting with `__`)
+  - `generate_signing_key() -> tuple[str, dict]`: a private PEM and a public JWK. RSA 2048, `alg="RS384"`, `use="sig"`, `kid` = RFC 7638 thumbprint.
+  - `SigningKeyStore(service)` with `.save(pem)`, `.load() -> str | None` and `.delete()`. The repr never shows key material.
+  - `public_jwk(pem) -> dict` and `jwks_document(pem) -> dict` (`{"keys": [jwk]}`, public members only: kty, n, e, kid, alg, use)
+  - `client_assertion(pem, client_id, token_url, now, jti=None) -> str`: RS384 JWT with header `kid` and `typ=JWT`; claims `iss=sub=client_id`, `aud=token_url`, `jti` (uuid4 if None), `iat`, `nbf=iat`, `exp = now + 4 min`.
+- `oauth.exchange_code(..., assertion: str | None = None)` and `oauth.refresh(..., assertion: str | None = None)`: when an assertion is given, the form also carries `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and `client_assertion`. `TokenManager` and `run_local_login` build a fresh assertion per token request when `cfg.client_auth == "private_key_jwt"`, and raise `LoginError("no signing key; run nicu keygen")` if the key is missing.
+- `content_hash` ignores volatile fields listed in `VOLATILE_SUBEXTENSIONS = {("http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication-adherence", "dateAsserted")}`. It drops those sub-extensions from a copy before hashing; the stored JSON is unchanged.
+- CLI:
+  - `nicu keygen [--force] [--out docs/jwks.json]`: creates and stores the key, writes the JWKS, prints `kid` and next steps. It refuses if a key exists unless `--force` is given.
+  - `nicu keygen --export [--out …]`: rewrites the JWKS from the stored key.
+  - `wipe` does not delete the signing key (it isn't patient data) and says so.
+
+- [ ] Tests (TDD): assertion header/claims verified with the public key; exp ≤ 5 min; jti unique per call; JWKS has no private members (`d, p, q, dp, dq, qi`); exchange/refresh forms include the assertion fields only when given; TokenManager with private_key_jwt sends a fresh assertion per refresh; **rolling refresh: the new refresh token from a refresh response is saved before the access token is used** (`test_rolling_refresh_token_saved_immediately`); missing key → LoginError; MedicationRequest differing only in `dateAsserted` → UNCHANGED, while a change in `medicationAdherence` → CHANGED; config `client_auth` validation; keygen refuses without `--force`, `--export` round-trips, and the private key never appears in stdout or the JWKS file.
+- [ ] Parent: commit and push `docs/jwks.json`, enable GitHub Pages from `/docs`, paste `https://<user>.github.io/nicu-dashboard/jwks.json` into both JWK Set URL fields, and save.
+- [ ] Sandbox: set `client_auth = "private_key_jwt"` in `config.sandbox.toml`, re-run `nicu auth sandbox_1`, then `sync` twice and `probe`. Expected: `refresh=True`, and the second sync shows `changed=0`.
+
 ### Task 9: Go/no-go on the real account (parent only)
 
 The agent never runs these commands and never reads their output files.

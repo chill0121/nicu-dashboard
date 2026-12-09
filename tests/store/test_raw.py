@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 from nicu.store.db import connect
@@ -86,3 +87,49 @@ def test_data_dir_and_db_file_are_private(tmp_path):
     new = tmp_path / "fresh" / "sub"
     connect(new).close()
     assert stat.S_IMODE(os.stat(new).st_mode) == 0o700
+
+
+ADHERENCE = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication-adherence"
+
+
+def med_request(asserted, adherence="taking"):
+    return {
+        "resourceType": "MedicationRequest",
+        "id": "mr-1",
+        "extension": [
+            {
+                "url": ADHERENCE,
+                "extension": [
+                    {"url": "dateAsserted", "valueDateTime": asserted},
+                    {"url": "medicationAdherence", "valueCodeableConcept": {"text": adherence}},
+                ],
+            }
+        ],
+    }
+
+
+def test_volatile_date_asserted_is_unchanged(tmp_path):
+    conn = connect(tmp_path)
+    assert upsert_raw(conn, "k", med_request("2026-01-01T00:00:00Z"), T0) == Change.NEW
+    later = T0 + timedelta(hours=1)
+    assert upsert_raw(conn, "k", med_request("2026-01-02T09:09:09Z"), later) == Change.UNCHANGED
+    # stored JSON keeps the original, unmodified resource
+    stored = latest_resources(conn, "k", "MedicationRequest")[0]
+    assert stored == med_request("2026-01-01T00:00:00Z")
+
+
+def test_adherence_change_is_changed(tmp_path):
+    conn = connect(tmp_path)
+    upsert_raw(conn, "k", med_request("2026-01-01T00:00:00Z"), T0)
+    later = T0 + timedelta(hours=1)
+    res = upsert_raw(conn, "k", med_request("2026-01-01T00:00:00Z", "not-taking"), later)
+    assert res == Change.CHANGED
+
+
+def test_content_hash_does_not_mutate_input():
+    from nicu.store.raw import content_hash
+
+    r = med_request("2026-01-01T00:00:00Z")
+    snapshot = json.loads(json.dumps(r))
+    content_hash(r)
+    assert r == snapshot

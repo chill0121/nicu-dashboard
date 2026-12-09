@@ -48,3 +48,41 @@ def test_base_url_gets_trailing_slash(tmp_path):
     p.write_text(text)
     assert load_config(p).fhir.base_url.endswith("/")
     assert not load_config(p).fhir.base_url.endswith("//")
+
+
+def test_client_auth_defaults_to_none():
+    assert load_config(EXAMPLE).fhir.client_auth == "none"
+
+
+def test_client_auth_private_key_jwt_accepted(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text(
+        EXAMPLE.read_text().replace(
+            'client_id = "YOUR-CLIENT-ID"\n',
+            'client_id = "YOUR-CLIENT-ID"\nclient_auth = "private_key_jwt"\n',
+        )
+    )
+    assert load_config(f).fhir.client_auth == "private_key_jwt"
+
+
+@pytest.mark.parametrize("bad", ['"secret-value-xyz"', "5"])
+def test_client_auth_invalid_names_key_not_value(tmp_path, bad):
+    f = tmp_path / "c.toml"
+    f.write_text(
+        EXAMPLE.read_text().replace(
+            'client_id = "YOUR-CLIENT-ID"\n',
+            f'client_id = "YOUR-CLIENT-ID"\nclient_auth = {bad}\n',
+        )
+    )
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "fhir.client_auth" in str(e.value)
+    assert "secret-value-xyz" not in str(e.value)
+
+
+def test_patient_key_starting_with_double_underscore_rejected(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text(EXAMPLE.read_text().replace('"twin_b"', '"__client_signing_key__"'))
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "patients" in str(e.value)

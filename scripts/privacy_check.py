@@ -16,7 +16,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config.example.toml"
 DEFAULT_CONFIG = Path.home() / "Library/Application Support/nicu-dashboard/config.toml"
-PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir"}
+# Non-sensitive config keys. `client_auth` is an enum; patient `key`s must not be names
+# (README) because they appear in probe output that is shared.
+PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir", "client_auth", "key"}
 EMAIL_ALLOW = {"example.com", "example.org", "users.noreply.github.com", "anthropic.com"}
 EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 ADDRESS_RE = re.compile(
