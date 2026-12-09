@@ -35,6 +35,15 @@ def test_client_auth_and_patient_keys_are_public(tmp_path):
     assert set(pc.config_values([p])) == {"Rosalind"}
 
 
+def test_tls_paths_are_public(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text(
+        '[fhir]\ntls_cert = "~/Library/Application Support/x/tls/localhost.pem"\n'
+        'tls_key = "~/Library/Application Support/x/tls/localhost-key.pem"\n'
+    )
+    assert pc.config_values([p]) == {}
+
+
 def test_one_char_values_ignored_two_and_up_collected(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text('[[patients]]\nlabel = "A"\n')
