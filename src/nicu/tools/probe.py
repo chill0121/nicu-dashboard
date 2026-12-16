@@ -14,6 +14,7 @@ median_sync_interval_hours is the median gap between consecutive finished ok run
 
 import itertools
 import json
+import re
 import sqlite3
 import statistics
 from collections import Counter
@@ -25,6 +26,70 @@ from nicu.store.raw import latest_resources
 from nicu.tools.shape import sanitize_content_type
 
 _LABEL_MAX = 60
+_NUCC = "urn:oid:2.16.840.1.113883.6.101"
+_EXT_CAT = "urn:oid:1.2.840.114350.1.72.1.7.7.10.696784.72072"
+_LOINC = "http://loinc.org"
+_SAFE_LABEL = re.compile(r"[A-Za-z0-9 ,/&()\-.]+")
+_KEY_VITALS = {
+    "29463-7": "weight",
+    "3141-9": "weight",
+    "9843-4": "head circumference",
+    "8302-2": "length/height",
+    "8306-3": "length/height",
+    "8310-5": "temperature",
+    "8867-4": "heart rate",
+    "9279-1": "resp rate",
+    "2708-6": "spo2",
+    "59408-5": "spo2",
+    "85354-9": "blood pressure",
+}
+
+
+def sanitize_label(value) -> str:
+    """ASCII letters, digits, space and ,/&()-. only, max 60 chars; else "(redacted)"."""
+    if not isinstance(value, str) or not value:
+        return "(none)"
+    if len(value) > _LABEL_MAX or not _SAFE_LABEL.fullmatch(value):
+        return "(redacted)"
+    return value
+
+
+def _code_label(code, display, pattern: str) -> str:
+    ok = isinstance(code, str) and re.fullmatch(pattern, code, re.ASCII)
+    return f"{code} {sanitize_label(display)}" if ok else "(invalid)"
+
+
+def _codings(cc) -> list[dict]:
+    codings = cc.get("coding") if isinstance(cc, dict) else None
+    return [c for c in codings or [] if isinstance(c, dict)]
+
+
+def _sorted(counter: Counter) -> dict:
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def _items(value) -> list[dict]:
+    return [x for x in value or [] if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _note_roles(note: dict) -> set[str]:
+    roles = set()
+    context = note.get("context")
+    for ext in _items(context.get("extension") if isinstance(context, dict) else None):
+        for c in _codings(ext.get("valueCodeableConcept")):
+            if c.get("system") == _NUCC:
+                roles.add(_code_label(c.get("code"), c.get("display"), r"[0-9A-Z]{10}"))
+    return roles
+
+
+def _note_ext_cats(note: dict) -> set[str]:
+    cats = set()
+    for ext in _items(note.get("extension")):
+        for inner in _items(ext.get("extension")):
+            for c in _codings(inner.get("valueCodeableConcept")):
+                if c.get("system") == _EXT_CAT:
+                    cats.add(_code_label(c.get("code"), c.get("display"), r"[A-Za-z0-9._-]{1,32}"))
+    return cats
 
 
 def _parse(value) -> datetime | None:
@@ -128,9 +193,26 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
         types: Counter = Counter()
         ctypes: Counter = Counter()
         dates: dict[str, datetime] = {}
+        roles: Counter = Counter()
+        ext_cats: Counter = Counter()
+        author_refs: set = set()
+        author_types: Counter = Counter()
+        with_author = 0
         for n in notes:
             coding = ((n.get("type") or {}).get("coding") or [{}])[0]
-            types[_label(coding.get("display") if isinstance(coding, dict) else None)] += 1
+            raw_label = coding.get("display") if isinstance(coding, dict) else None
+            types[_label(raw_label)] += 1
+            type_label = sanitize_label(raw_label)
+            for role in _note_roles(n) or {"(no role)"}:
+                roles[f"{type_label} | {role}"] += 1
+            ext_cats.update(_note_ext_cats(n))
+            authors = _items(n.get("author"))
+            if authors:
+                with_author += 1
+            for a in authors:
+                if isinstance(a.get("reference"), str):
+                    author_refs.add(a["reference"])
+                author_types[sanitize_label(a.get("type"))] += 1
             for c in n.get("content") or []:
                 att = c.get("attachment") if isinstance(c, dict) else None
                 if isinstance(att, dict):
@@ -141,6 +223,25 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
         newest = None
         if dates:
             newest = round((now - max(dates.values())).total_seconds() / 3600, 1)
+        obs_cats: Counter = Counter()
+        vitals: Counter = Counter()
+        for o in latest_resources(conn, p.key, "Observation"):
+            codes = [
+                c.get("code")
+                for cat in _items(o.get("category"))
+                for c in _codings(cat)
+            ]
+            for code in codes or [None]:
+                ok = isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", code, re.ASCII)
+                obs_cats[code if ok else "(invalid)" if code is not None else "(none)"] += 1
+            labels = {
+                _KEY_VITALS[c["code"]]
+                for c in _codings(o.get("code"))
+                if c.get("system") == _LOINC
+                and isinstance(c.get("code"), str)
+                and c["code"] in _KEY_VITALS
+            }
+            vitals.update(labels)
         ends = _success_ends(conn, p.key)
         upper, lower = _lags(conn, p.key, dates, ends)
         gaps = [(b - a).total_seconds() / 3600 for a, b in itertools.pairwise(ends)]
@@ -149,6 +250,15 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
             "unavailable": unavailable,
             "note_types": dict(types),
             "note_content_types": dict(ctypes),
+            "note_roles": _sorted(roles),
+            "note_ext_categories": _sorted(ext_cats),
+            "author_counts": {
+                "notes_with_author": with_author,
+                "distinct_authors": len(author_refs),
+                "author_types": _sorted(author_types),
+            },
+            "observation_categories": _sorted(obs_cats),
+            "key_vitals": _sorted(vitals),
             "newest_note_age_hours": newest,
             "median_note_release_lag_hours_upper": round(statistics.median(upper), 1) if upper else None,
             "median_note_release_lag_hours_lower": round(statistics.median(lower), 1) if lower else None,
@@ -156,6 +266,10 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
             "token": _token_info(store, p.key, now),
         }
     return report
+
+
+def _kv(d: dict) -> str:
+    return ", ".join(f"{k}={v}" for k, v in d.items()) or "none"
 
 
 def format_probe(report: dict) -> str:
@@ -170,6 +284,15 @@ def format_probe(report: dict) -> str:
             "  note content types: "
             + (", ".join(f"{k}={v}" for k, v in r["note_content_types"].items()) or "none")
         )
+        lines.append("  note roles: " + _kv(r["note_roles"]))
+        lines.append("  note ext categories: " + _kv(r["note_ext_categories"]))
+        ac = r["author_counts"]
+        lines.append(
+            f"  author counts: notes_with_author={ac['notes_with_author']} "
+            f"distinct_authors={ac['distinct_authors']} types: {_kv(ac['author_types'])}"
+        )
+        lines.append("  observation categories: " + _kv(r["observation_categories"]))
+        lines.append("  key vitals: " + _kv(r["key_vitals"]))
         lines.append(f"  newest note age (h): {r['newest_note_age_hours']}")
         lines.append(f"  median release lag upper (h): {r['median_note_release_lag_hours_upper']}")
         lines.append(f"  median release lag lower (h): {r['median_note_release_lag_hours_lower']}")

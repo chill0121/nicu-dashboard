@@ -50,4 +50,13 @@ Date: 2026-12-09. Plan 1, Task 8 / 8b. Sandbox data only.
 2. Production signing key; `docs/jwks.json` published; the Production JWK Set URL validated by Epic.
 3. Epic form completed (Data Use Questionnaire answered, Terms URL), and the app marked Ready for Production.
 
-Next: wait until Sutter's authorize endpoint accepts the production client ID, then run Task 9.
+## Production activation at the hospital (2026-12-15)
+"Ready for Production" is not enough. Each hospital that requests the app (Sutter Health appeared in Manage Keys on the day we submitted) must be activated by the developer:
+1. Open Build Apps, then Review & Manage Downloads, and find the hospital row (status "Not responded").
+2. **Activate for Non-Production** first. Production stays disabled until this is done. Choose "JWK Set URL" and keep "Use app-level endpoint URIs".
+3. **Activate for Production**, with the same choices, then confirm. The row changes to "Keys enabled".
+4. Epic says the license can take up to 12 hours to become active. Until then Sutter's authorize endpoint returns the same generic "OAuth2 Error" it returns for an unknown client ID (a control test with random IDs gave identical pages). It was accepted on 2026-12-15.
+
+The FHIR ID scheme (unconstrained, the default) is chosen at step 2 and applies to both environments.
+
+Next: Task 9, the real-account check.

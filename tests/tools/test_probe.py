@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 
 from nicu.config import Config, FhirConfig, PatientConfig
@@ -180,3 +181,199 @@ def test_sync_interval_needs_two_runs(tmp_path, memory_keyring):
     _run(conn, T1)
     rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)["twin_a"]
     assert rep["median_sync_interval_hours"] is None
+
+
+# --- Task 10: author roles and vitals (counts only) ---
+NUCC = "urn:oid:2.16.840.1.113883.6.101"
+EXTCAT = "urn:oid:1.2.840.114350.1.72.1.7.7.10.696784.72072"
+SENTINEL = "SENTINEL-NAME"
+
+
+def _role_note(rid, codings=(), cats=(), authors=(), display="Progress Note"):
+    n = _note(rid, T1, display)
+    n["context"] = {
+        "extension": [{"valueCodeableConcept": {"coding": [
+            {"system": s, "code": c, "display": d} for s, c, d in codings
+        ]}}]
+    }
+    if cats:
+        n["extension"] = [{"extension": [{"valueCodeableConcept": {"coding": [
+            {"system": EXTCAT, "code": c, "display": d} for c, d in cats
+        ]}}]}]
+    if authors:
+        n["author"] = [
+            {"display": SENTINEL + ref, "reference": ref, "type": t} for ref, t in authors
+        ]
+    return n
+
+
+def _probe_notes(tmp_path, notes):
+    conn = connect(tmp_path)
+    for n in notes:
+        upsert_raw(conn, "twin_a", n, T1)
+    return build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)["twin_a"]
+
+
+def test_note_roles(tmp_path, memory_keyring):
+    a = _probe_notes(
+        tmp_path,
+        [
+            _role_note("n1", [(NUCC, "207Q00000X", "Family Medicine")]),
+            _role_note(
+                "n2",
+                [(NUCC, "163W00000X", "Registered Nurse"), (NUCC, "133V00000X", "Dietitian"),
+                 (NUCC, "163W00000X", "Registered Nurse"), ("urn:other", "ZZZZZZZZZZ", "Ignored")],
+            ),
+            _role_note("n3"),
+            _role_note("n4", [("urn:other", "207Q00000X", "Ignored")]),
+            _role_note("n5", [(NUCC, "bad", "Whatever")]),
+            _role_note("n6", [(NUCC, "207Q00000X", "<script>")]),
+            _role_note("n7", [(NUCC, "207Q00000X", "Café")]),
+        ],
+    )
+    r = a["note_roles"]
+    assert r["Progress Note | 207Q00000X Family Medicine"] == 1
+    assert r["Progress Note | 163W00000X Registered Nurse"] == 1
+    assert r["Progress Note | 133V00000X Dietitian"] == 1
+    assert r["Progress Note | (no role)"] == 2
+    assert r["Progress Note | (invalid)"] == 1
+    assert r["Progress Note | 207Q00000X (redacted)"] == 2
+    assert "Ignored" not in json.dumps(a)
+    counts = list(r.values())
+    assert counts == sorted(counts, reverse=True)
+
+
+def test_ext_categories(tmp_path, memory_keyring):
+    a = _probe_notes(
+        tmp_path,
+        [
+            _role_note("n1", cats=[("12", "Cat A")]),
+            _role_note("n2", cats=[("12", "Cat A"), ("bad code!", "x")]),
+            _role_note("n3"),
+        ],
+    )
+    assert a["note_ext_categories"] == {"12 Cat A": 2, "(invalid)": 1}
+
+
+def test_author_counts_hide_names(tmp_path, memory_keyring):
+    conn = connect(tmp_path)
+    for n in [
+        _role_note("n1", authors=[("Practitioner/a", "Practitioner")]),
+        _role_note("n2", authors=[("Practitioner/a", "Practitioner"), ("Practitioner/b", "<x>")]),
+        _role_note("n3"),
+    ]:
+        upsert_raw(conn, "twin_a", n, T1)
+    rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)
+    a = rep["twin_a"]["author_counts"]
+    assert a["notes_with_author"] == 2 and a["distinct_authors"] == 2
+    assert a["author_types"] == {"Practitioner": 2, "(redacted)": 1}
+    for text in (json.dumps(rep), format_probe(rep)):
+        assert SENTINEL not in text and "Practitioner/a" not in text and "n1" not in text
+
+
+def _obs(rid, cats=(), codes=()):
+    return {
+        "resourceType": "Observation",
+        "id": rid,
+        "category": [{"coding": [{"code": c} for c in cats]}],
+        "code": {"coding": [{"system": s, "code": c} for s, c in codes]},
+    }
+
+
+def test_observation_categories_and_key_vitals(tmp_path, memory_keyring):
+    L = "http://loinc.org"
+    conn = connect(tmp_path)
+    for o in [
+        _obs("o1", ["vital-signs"], [(L, "29463-7")]),
+        _obs("o2", ["vital-signs"], [(L, "3141-9")]),
+        _obs("o3", ["laboratory"], [(L, "9999-9"), (L, "8867-4")]),
+        _obs("o4", ["bad code!"], [("urn:x", "29463-7")]),
+        {"resourceType": "Observation", "id": "o5"},
+        _obs("o6", ["vital-signs"], [(L, "2708-6"), (L, "59408-5")]),
+    ]:
+        upsert_raw(conn, "twin_a", o, T1)
+    rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)
+    a = rep["twin_a"]
+    assert a["observation_categories"] == {
+        "vital-signs": 3, "(invalid)": 1, "(none)": 1, "laboratory": 1,
+    }
+    assert a["key_vitals"] == {"weight": 2, "spo2": 1, "heart rate": 1}
+    text = format_probe(rep)
+    assert "note roles:" in text and "key vitals: weight=2" in text
+    assert "author counts: notes_with_author=0 distinct_authors=0" in text
+
+
+def test_note_roles_type_label_is_sanitized(tmp_path, memory_keyring):
+    a = _probe_notes(tmp_path, [_role_note("n1", display="<TYPE-SENTINEL>")])
+    assert a["note_roles"] == {"(redacted) | (no role)": 1}
+    assert a["note_types"] == {"<TYPE-SENTINEL>": 1}  # existing key unchanged
+
+
+def test_tie_break_sorts_by_label(tmp_path, memory_keyring):
+    a = _probe_notes(
+        tmp_path,
+        [_role_note("n1", display="Zeta"), _role_note("n2", display="Alpha"),
+         _role_note("n3", display="Mid"), _role_note("n4", display="Mid")],
+    )
+    assert list(a["note_roles"]) == [
+        "Mid | (no role)", "Alpha | (no role)", "Zeta | (no role)",
+    ]
+
+
+def test_malformed_shapes_do_not_crash(tmp_path, memory_keyring):
+    L = "http://loinc.org"
+    conn = connect(tmp_path)
+    notes = [
+        {**_note("n1", T1), "context": "SENT-str", "extension": "SENT", "author": "SENT"},
+        {**_note("n2", T1), "context": {"extension": "SENT"}, "extension": [{"extension": 5}]},
+        {**_note("n3", T1), "context": {"extension": [{"valueCodeableConcept": [1]}, 7, None]},
+         "extension": [None, {"extension": [{"valueCodeableConcept": {"coding": "SENT"}}]}],
+         "author": [None, 3, {"reference": ["SENT"], "type": ["SENT"]}]},
+        {**_note("n4", T1), "context": {"extension": [{"valueCodeableConcept": {"coding": [
+            {"system": NUCC, "code": ["SENT"], "display": ["SENT"]}, "x"]}}]}},
+    ]
+    for n in notes:
+        upsert_raw(conn, "twin_a", n, T1)
+    for o in [
+        {"resourceType": "Observation", "id": "o1", "category": "SENT", "code": "SENT"},
+        {"resourceType": "Observation", "id": "o2", "category": [None, {"coding": "SENT"}],
+         "code": {"coding": [{"system": L, "code": ["SENT"]}, {"system": L, "code": {"a": 1}}, 4]}},
+    ]:
+        upsert_raw(conn, "twin_a", o, T1)
+    rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)
+    a = rep["twin_a"]
+    assert a["note_roles"] == {"Progress Note | (no role)": 3, "Progress Note | (invalid)": 1}
+    assert a["note_ext_categories"] == {}
+    assert a["key_vitals"] == {}
+    assert a["observation_categories"] == {"(none)": 2}
+    assert a["author_counts"]["distinct_authors"] == 0
+    assert "SENT" not in json.dumps(rep) and "SENT" not in format_probe(rep)
+
+
+def test_privacy_sentinels_never_reach_report(tmp_path, memory_keyring):
+    S = "LEAKSENT"
+    conn = connect(tmp_path)
+    note = _role_note(
+        "ID-" + S,
+        [(NUCC, "207Q00000X", f"<{S}-role>"), (NUCC, "bad", S + "-invalid-role")],
+        cats=[("12", f"<{S}-cat>"), ("bad!", S + "-invalid-cat")],
+        authors=[(f"Practitioner/{S}-ref", "Practitioner")],
+    )
+    note["author"][0]["display"] = S + "-author-name"
+    note["authenticator"] = {"display": S + "-auth-name", "reference": f"Practitioner/{S}-aref"}
+    note["text"] = {"div": f"<div>{S}-text</div>"}
+    note["content"] = [{"attachment": {
+        "contentType": "text/html", "title": S + "-title", "data": S + "-binary",
+        "url": f"Binary/{S}-bin",
+    }}]
+    upsert_raw(conn, "twin_a", note, T1)
+    obs = _obs("OBS-" + S, ["vital-signs"], [("http://loinc.org", "29463-7")])
+    obs["valueString"] = S + "-value"
+    obs["code"]["text"] = S + "-codetext"
+    obs["category"][0]["text"] = S + "-cattext"
+    upsert_raw(conn, "twin_a", obs, T1)
+    rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)
+    a = rep["twin_a"]
+    assert a["note_roles"] and a["key_vitals"] == {"weight": 1}
+    assert any("(redacted)" in k for k in a["note_roles"])
+    assert S not in json.dumps(rep) and S not in format_probe(rep)
