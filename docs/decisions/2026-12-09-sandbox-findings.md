@@ -59,4 +59,14 @@ Date: 2026-12-09. Plan 1, Task 8 / 8b. Sandbox data only.
 
 The FHIR ID scheme (unconstrained, the default) is chosen at step 2 and applies to both environments.
 
-Next: Task 9, the real-account check.
+## Task 9 real-account findings (2026-12-15, first hours; counts only, no content)
+- Both children authorised; a full pull is about 1,400-1,600 resources per child and takes about 2m20s. Refresh tokens work. Epic reports no refresh-token lifetime.
+- **Notes are the core and arrive daily.** The notes cover the whole life of each child (about 19 days at the time), every day has notes, and most days have 4 or more. The newest note was a few hours old. Types: Progress Notes (physician: neonatal medicine and pediatrics, about one per day), CarePlan Notes and Care Team Note (mostly no author role), Interdisciplinary Rounding, Lactation, Social Work, Therapy Evaluation, H&P, Procedures, and imaging reports as "Diagnostic imaging study".
+- **Author role** is available per note as a NUCC taxonomy code in `DocumentReference.context.extension` (physician and RN seen). CarePlan and Care Team notes carry no role. About 60 distinct authors (all Practitioner references). The parents could not find dietitian notes in MyChart either, so they are not released to the portal. The go criterion is therefore "what MyChart shows", not "a dietitian note type".
+- **Structured vitals exist** in Observation (vital-signs): heart rate, respiratory rate, SpO2, temperature, blood pressure, and weight (about 21 values), head circumference and length (a handful). Labs are about 110 Observations plus DiagnosticReports.
+- **Nothing returned** for MedicationRequest, Condition, CarePlan, Immunization etc. Medications, feeds and breathing support must come from notes. No assessment-type Observation categories exist, so the open "Assessments" question is closed.
+- **Each sync reports changed=25 per child, and they are all `Binary.data`** (note content), nothing else. Decision for Plan 2: do not hash Binary data for change detection. Fetch a Binary once, and again only when its DocumentReference version changes (this also shortens the sync from minutes to seconds). Check amendments: an addendum shows as a changed DocumentReference (authenticator extension).
+- Release lag is still unmeasured; it needs a note that first appears after the first sync.
+- Tooling added: `nicu probe` (roles, categories, key vitals, note age buckets) and `nicu changes` (changed field paths only), both counts-only.
+
+Next: lag measurement, then the notes AI exploration (Claude API) and the go/no-go.
