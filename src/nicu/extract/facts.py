@@ -1,0 +1,119 @@
+"""Fact tables from stored note facts.
+
+rebuild_fact_tables clears and refills one patient's FACT_DERIVED tables and its
+source='note' measurements from note_facts. It never touches RAW_DERIVED tables or
+source='api' measurements (normalize.rebuild_normalized owns those), and it calls no API.
+
+Which facts: for each `notes` row with status 'ok', only the ok note_facts rows for the
+note's current doc_version (any prompt version or model; the newest created_at wins).
+Facts from an older version are never used: an amended note shows nothing from the
+notes AI until its new version is extracted, so a corrected value is never shadowed.
+
+Stored facts were guarded at write time, but Binary text is volatile (spec 10.2): the
+text can change while doc_version stays the same. So every chosen row is read back
+through parse_facts and guarded again against the current notes.text; items whose quote
+or values are no longer in the text are skipped and counted as stale_quote_skipped.
+
+Every row takes `at` from notes.written_at. measurements.at is NOT NULL, so a note
+without a time gives no measurements (counted as skipped_no_time); other tables keep
+at=NULL. Brady counts are stored per note as extracted; per-day aggregation is derive's job.
+
+Privacy: nothing here prints or logs; the returned dict holds counts only.
+"""
+
+import sqlite3
+
+from nicu.extract.quotes import apply_guard
+from nicu.extract.schema import InvalidFacts, NoteFacts, parse_facts
+from nicu.store.db import FACT_DERIVED
+
+UNITS = {"weight_g": "g", "length_cm": "cm", "head_cm": "cm"}
+
+
+def _chosen_facts(conn: sqlite3.Connection, patient_key: str) -> list[tuple]:
+    """(doc_id, written_at, note text, facts_json) per note, oldest note first."""
+    cur = conn.execute(
+        "SELECT doc_id, written_at, text, facts_json FROM ("
+        "  SELECT n.doc_id, n.written_at, n.text, f.facts_json, ROW_NUMBER() OVER ("
+        "    PARTITION BY n.doc_id ORDER BY f.created_at DESC, f.rowid DESC"
+        "  ) AS rank"
+        "  FROM notes n JOIN note_facts f"
+        "  ON f.patient_key=n.patient_key AND f.doc_id=n.doc_id AND f.doc_version=n.doc_version"
+        "  WHERE n.patient_key=? AND n.status='ok' AND f.status='ok' AND f.facts_json IS NOT NULL"
+        ") WHERE rank=1"
+        " ORDER BY written_at IS NULL, written_at, doc_id",
+        (patient_key,),
+    )
+    return [tuple(r) for r in cur.fetchall()]
+
+
+def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple]]:
+    rows: dict[str, list[tuple]] = {t: [] for t in (*FACT_DERIVED, "measurements")}
+    rows["visits"].append((doc_id, at, facts.author_role))
+    for f in facts.feeds:
+        rows["feeds"].append(
+            (doc_id, at, f.volume_ml, f.duration_min, f.route, f.milk, f.idfs_text, f.quote)
+        )
+    for b in facts.brady_events:
+        rows["brady_events"].append(
+            (doc_id, at, b.count, b.time_text, b.stimulation, b.period_text, b.quote)
+        )
+    for e in facts.events:
+        rows["note_events"].append((doc_id, at, e.category, int(e.needs_followup), e.quote))
+    if facts.respiratory_support is not None:
+        r = facts.respiratory_support
+        rows["resp_support"].append((doc_id, at, r.mode, r.quote))
+    for m in facts.measurements:
+        rows["measurements"].append((m.kind, m.value, UNITS[m.kind], at, doc_id, m.quote))
+    return rows
+
+
+_INSERT = {
+    "visits": "INSERT INTO visits (patient_key, doc_id, at, role) VALUES (?,?,?,?)",
+    "feeds": "INSERT INTO feeds (patient_key, doc_id, at, volume_ml, duration_min, route, milk,"
+    " idfs_text, quote) VALUES (?,?,?,?,?,?,?,?,?)",
+    "brady_events": "INSERT INTO brady_events (patient_key, doc_id, at, count, time_text,"
+    " stimulation, period_text, quote) VALUES (?,?,?,?,?,?,?,?)",
+    "note_events": "INSERT INTO note_events (patient_key, doc_id, at, category, needs_followup,"
+    " quote) VALUES (?,?,?,?,?,?)",
+    "resp_support": "INSERT INTO resp_support (patient_key, doc_id, at, mode, quote)"
+    " VALUES (?,?,?,?,?)",
+    "measurements": "INSERT INTO measurements (patient_key, kind, value, unit, at, source,"
+    " source_id, quote) VALUES (?,?,?,?,?,'note',?,?)",
+}
+
+
+def rebuild_fact_tables(conn: sqlite3.Connection, patient_key: str) -> dict[str, int]:
+    """Clear and refill FACT_DERIVED and source='note' measurements in one transaction.
+
+    Returns row counts per table plus invalid_facts (stored facts that no longer parse),
+    skipped_no_time (measurements dropped because the note has no time) and
+    stale_quote_skipped (items the guard rejects against the current note text).
+    """
+    all_rows: dict[str, list[tuple]] = {t: [] for t in (*FACT_DERIVED, "measurements")}
+    invalid = skipped = stale = 0
+    for doc_id, at, text, body in _chosen_facts(conn, patient_key):
+        try:
+            facts = parse_facts(body)
+        except InvalidFacts:
+            invalid += 1
+            continue
+        facts, drops = apply_guard(facts, text if isinstance(text, str) else "")
+        stale += sum(drops.values())
+        rows = _rows(doc_id, at, facts)
+        if at is None:
+            skipped += len(rows["measurements"])
+            rows["measurements"] = []
+        for table, items in rows.items():
+            all_rows[table].extend(items)
+    with conn:
+        for table in FACT_DERIVED:
+            conn.execute(f"DELETE FROM {table} WHERE patient_key=?", (patient_key,))
+        conn.execute("DELETE FROM measurements WHERE patient_key=? AND source='note'", (patient_key,))
+        for table, items in all_rows.items():
+            conn.executemany(_INSERT[table], [(patient_key, *row) for row in items])
+    counts = {table: len(items) for table, items in all_rows.items()}
+    counts["invalid_facts"] = invalid
+    counts["skipped_no_time"] = skipped
+    counts["stale_quote_skipped"] = stale
+    return counts

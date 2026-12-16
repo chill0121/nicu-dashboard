@@ -1,5 +1,7 @@
 import sqlite3
 
+import pytest
+
 from nicu.store import db
 from nicu.store.db import FACT_DERIVED, RAW_DERIVED, SCHEMA, connect
 
@@ -71,3 +73,55 @@ def test_derived_groups_are_disjoint_and_exclude_persistent_tables():
     assert not set(RAW_DERIVED) & set(FACT_DERIVED)
     assert not (set(RAW_DERIVED) | set(FACT_DERIVED)) & set(PERSISTENT)
     assert "measurements" not in RAW_DERIVED + FACT_DERIVED
+
+
+def test_note_facts_gains_guard_json_on_an_older_database(tmp_path):
+    old = SCHEMA.replace("    created_at TEXT NOT NULL,\n    guard_json TEXT,\n", "    created_at TEXT NOT NULL,\n")
+    assert "guard_json" not in old.split("CREATE TABLE IF NOT EXISTS note_facts")[1].split(");")[0]
+    tmp_path.chmod(0o700)
+    raw = sqlite3.connect(tmp_path / "nicu.db")
+    raw.executescript(old)
+    raw.close()
+    conn = connect(tmp_path)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(note_facts)")}
+    assert "guard_json" in cols
+    connect(tmp_path)  # idempotent
+
+
+def test_note_facts_gains_attempts_on_an_older_database(tmp_path):
+    old = SCHEMA.replace("    guard_json TEXT,\n    attempts INTEGER,\n", "")
+    assert "attempts" not in old.split("CREATE TABLE IF NOT EXISTS note_facts")[1].split(");")[0]
+    tmp_path.chmod(0o700)
+    raw = sqlite3.connect(tmp_path / "nicu.db")
+    raw.executescript(old)
+    raw.close()
+    conn = connect(tmp_path)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(note_facts)")}
+    assert {"guard_json", "attempts"} <= cols
+
+
+def test_add_column_tolerates_a_concurrent_migration(tmp_path):
+    conn = connect(tmp_path)
+    calls = []
+
+    class Racing:
+        """The column check says missing; the ALTER then finds another process added it."""
+
+        def __init__(self, real):
+            self.real = real
+
+        def execute(self, sql, *a):
+            if sql.startswith("PRAGMA table_info") and not calls:
+                calls.append(sql)
+                return iter([])
+            return self.real.execute(sql, *a)
+
+        def __enter__(self):
+            return self.real.__enter__()
+
+        def __exit__(self, *exc):
+            return self.real.__exit__(*exc)
+
+    db._add_column(Racing(conn), "note_facts", "attempts", "INTEGER")  # no raise
+    with pytest.raises(sqlite3.OperationalError):
+        db._add_column(Racing(conn), "no_such_table", "x", "INTEGER")

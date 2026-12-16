@@ -2,19 +2,25 @@
 
 import argparse
 import json
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
-from nicu.config import Config, ConfigError, load_config
+from nicu.ai.client import error_kind
+from nicu.config import DEFAULT_DATA_DIR, Config, ConfigError, load_config
+from nicu.extract.runner import STATUSES, ExtractionStats
 from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
 from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.locking import AlreadyRunning, file_lock
+from nicu.pipeline import PipelineResult, run_pipeline
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
-from nicu.tools import notes
+from nicu.synthetic.generator import TIMEZONE
+from nicu.tools import derived_report, notes
 from nicu.tools.changes import build_changes, format_changes
 from nicu.tools.notes_report import build_notes_report, format_notes_report
 from nicu.tools.probe import build_probe, format_probe
@@ -51,7 +57,22 @@ def _parser() -> argparse.ArgumentParser:
     report = sub.add_parser("notes-report", help="counts-only report of stored note extractions")
     report.add_argument("--model", default=notes.MODEL)
     report.add_argument("--patient", default=None)
-    for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report):
+    pipeline = sub.add_parser(
+        "pipeline", help="sync, normalize, extract pending notes, rebuild; prints counts only"
+    )
+    pipeline.add_argument("--skip-sync", action="store_true", help="use the stored raw data")
+    pipeline.add_argument("--skip-extract", action="store_true", help="send no note to the API")
+    pipeline.add_argument("--max-notes", type=int, default=None,
+                          help="send at most N notes (never more than ai.max_notes_per_run)")
+    pipeline.add_argument("--yes", action="store_true", help="send the notes (default: estimate)")
+    derived = sub.add_parser("derived-report", help="counts-only report of the derived tables")
+    synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
+    syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
+    syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
+    syn_load.add_argument("--data-dir", type=Path, required=True)
+    syn_load.add_argument("--seed", type=int, default=1)
+    syn_load.add_argument("--days", type=int, default=19)
+    for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -275,8 +296,191 @@ def _cmd_notes_report(cfg: Config, args) -> int:
     return 0
 
 
+_ERROR_NAME = re.compile(r"[A-Za-z]{1,40}")
+
+
+def _class_name(exc: BaseException) -> str:
+    return error_kind(exc)[0]
+
+
+def _print_extraction(stats: ExtractionStats) -> None:
+    print("extraction: " + ", ".join(f"{k}={stats.status[k]}" for k in STATUSES))
+    print(
+        f"tokens: input={stats.input_tokens} output={stats.output_tokens} usd=${stats.usd:.2f}"
+    )
+    print("api errors: " + (", ".join(f"{k}={v}" for k, v in sorted(stats.api_errors.items())) or "none"))
+    print("guard drops: " + ", ".join(f"{k}={v}" for k, v in stats.guard_drops.items()))
+    if stats.auth_failed is not None:
+        print(f"Stopped: authentication failed (HTTP {stats.auth_failed}), "
+              f"{stats.not_sent} notes not sent.")
+    if stats.budget_stopped:
+        print(f"Stopped: cost cap reached, {stats.status['budget_stop']} notes not sent "
+              "(they stay pending for the next run).")
+    if stats.stopped_early:
+        print(f"Stopped early after API errors, {stats.not_sent} notes not sent.")
+
+
+def _print_pipeline(
+    cfg: Config, result: PipelineResult, sync_rows: list, send: bool, skip_extract: bool
+) -> None:
+    if result.sync_run_id is not None:
+        print("sync:")
+        for r in sync_rows:
+            line = (
+                f"  {r['patient_key']}: {r['status']} new={r['new_count']} "
+                f"changed={r['changed_count']} unchanged={r['unchanged_count']}"
+            )
+            if r["error"]:
+                line += f" error={r['error'] if _ERROR_NAME.fullmatch(r['error']) else '(redacted)'}"
+            print(line)
+    else:
+        print("sync: skipped")
+    print("patients:")
+    for key, status in result.patients.items():
+        if status == "updated":
+            text = "updated"
+        elif status.startswith("facts failed "):
+            text = f"derived tables partly updated (fact rebuild failed: {status.removeprefix('facts failed ')})"
+        else:
+            text = f"kept previous data ({status})"
+        print(f"  {key}: {text}")
+    print(f"pending notes: {result.pending} (this run: {result.to_send}, "
+          f"cap ai.max_notes_per_run={cfg.ai.max_notes_per_run})")
+    print(f"estimated cost: ${result.estimate_usd:.2f} (cap ai.max_usd_per_run=${cfg.ai.max_usd_per_run:.2f})")
+    if skip_extract:
+        print("extraction skipped (--skip-extract).")
+    elif not send:
+        if result.to_send:
+            print("Re-run with --yes to send them.")
+    elif result.extraction is not None:
+        _print_extraction(result.extraction)
+        if _none_ok(result.extraction):
+            print("No note came back ok: check the API errors above.")
+    if result.extraction_error is not None:
+        print(f"Extraction stopped by an error ({result.extraction_error}). Results so far are stored.")
+    print("derived rows (updated patients): " + (", ".join(f"{k}={v}" for k, v in result.derived_counts.items()) or "none"))
+
+
+def _cmd_pipeline(cfg: Config, args) -> int:
+    if args.max_notes is not None and args.max_notes < 1:
+        print("--max-notes must be at least 1.")
+        return 2
+    send = args.yes and not args.skip_extract
+    key = None
+    if send:
+        if notes.sdk_debug_logging_requested():
+            print("Refusing to send notes while ANTHROPIC_LOG is set to debug. Unset it first.")
+            return 2
+        try:
+            key = notes.resolve_api_key()
+        except Exception as exc:  # noqa: BLE001 - class name only
+            print(f"Could not read the API key ({_class_name(exc)}).")
+            return 1
+        if key is None:
+            print(
+                "No API key: set ANTHROPIC_API_KEY or store it in the Keychain "
+                f"(service {notes.KEYRING_SERVICE}, account {notes.KEYRING_USERNAME})."
+            )
+            return 2
+
+    def client_factory():
+        return notes.make_anthropic_client(key)  # called only when notes are sent
+
+    stats = ExtractionStats()
+    try:
+        conn = connect(cfg.data_dir)
+        with httpx.Client(timeout=60) as http:
+            result = run_pipeline(
+                cfg, conn,
+                store=TokenStore(cfg.keychain_service),
+                http=http,
+                client_factory=client_factory,
+                now=lambda: datetime.now(UTC),
+                skip_sync=args.skip_sync,
+                skip_extract=not send,
+                max_notes=args.max_notes,
+                stats=stats,
+                progress=print,
+            )  # fmt: skip
+        sync_rows = (
+            conn.execute(
+                "SELECT * FROM sync_patient_results WHERE run_id=? ORDER BY rowid",
+                (result.sync_run_id,),
+            ).fetchall()
+            if result.sync_run_id is not None
+            else []
+        )
+    except AlreadyRunning:
+        print("Another sync or pipeline is already running.")
+        return 3
+    except KeyboardInterrupt:
+        print("Interrupted. Results received so far are stored; re-run to resume.")
+        _print_extraction(stats)
+        return 130
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Pipeline stopped by an unexpected error ({_class_name(exc)}).")
+        return 1
+    _print_pipeline(cfg, result, sync_rows, send, args.skip_extract)
+    ext = result.extraction
+    failed = (
+        any(s != "updated" for s in result.patients.values())
+        or result.extraction_error is not None
+        or (ext is not None and (ext.stopped_early or ext.auth_failed is not None or _none_ok(ext)))
+    )
+    return 1 if failed else 0
+
+
+def _none_ok(stats: ExtractionStats) -> bool:
+    """At least one call was made and none came back ok."""
+    calls = sum(stats.status.values()) - stats.status["too_long"] - stats.status["budget_stop"]
+    return calls > 0 and stats.status["ok"] == 0
+
+
+def _cmd_derived_report(cfg: Config, args) -> int:
+    try:
+        conn = connect(cfg.data_dir)
+        text = derived_report.format_report(derived_report.build(conn, cfg, datetime.now(UTC)))
+    except Exception as exc:  # noqa: BLE001 - class name only (messages can hold dates)
+        print(f"Report failed ({_class_name(exc)}).")
+        return 1
+    print(text)
+    return 0
+
+
+def _is_real_data_dir(path: Path) -> bool:
+    """True when `path` is, or is inside, the real default data dir (symlinks resolved)."""
+    real = Path(DEFAULT_DATA_DIR).expanduser().resolve()
+    target = Path(path).expanduser().resolve()
+    return target == real or real in target.parents
+
+
+def _cmd_synthetic(args) -> int:
+    """Never reads the config file, Keychain or real database."""
+    from nicu.synthetic.generator import generate_stay
+    from nicu.synthetic.load import load_synthetic
+
+    if _is_real_data_dir(args.data_dir):
+        print("Refusing: --data-dir is the real data directory. Pick another directory.")
+        return 2
+    if not 1 <= args.days <= 120:
+        print("--days must be between 1 and 120.")
+        return 2
+    now = datetime.now(UTC)
+    # End yesterday (local day) so every generated note is already in the past.
+    end = now.astimezone(ZoneInfo(TIMEZONE)).date() - timedelta(days=1)
+    stay = generate_stay(seed=args.seed, days=args.days, end_date=end)
+    conn = connect(args.data_dir)
+    counts = load_synthetic(conn, stay, now)
+    print("Synthetic database written (invented data only).")
+    for name in ("notes", "measurements", "labs", "feeds", "brady_events", "visits", "note_events"):
+        print(f"  {name}: {counts.get(name, 0)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "synthetic":
+        return _cmd_synthetic(args)
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:
@@ -292,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
         "shape-dump": _cmd_shape_dump,
         "explore-notes": _cmd_explore_notes,
         "notes-report": _cmd_notes_report,
+        "pipeline": _cmd_pipeline,
+        "derived-report": _cmd_derived_report,
     }
     return commands[args.command](cfg, args)
 

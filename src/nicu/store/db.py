@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS note_facts (
     output_tokens INTEGER,
     usd REAL,
     created_at TEXT NOT NULL,
+    guard_json TEXT,
+    attempts INTEGER,
     UNIQUE (patient_key, doc_id, doc_version, prompt_version, model)
 );
 CREATE TABLE IF NOT EXISTS feeds (
@@ -186,8 +188,26 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     return conn
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(note_extractions)")}
-    if "max_tokens" not in cols:
+def _columns(conn, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _add_column(conn, table: str, column: str, decl: str) -> None:
+    """ALTER TABLE ADD COLUMN unless present. Another process may add it between the
+    check and the ALTER ("duplicate column name"): re-check and accept that."""
+    if column in _columns(conn, table):
+        return
+    try:
         with conn:
-            conn.execute("ALTER TABLE note_extractions ADD COLUMN max_tokens INTEGER")
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except sqlite3.OperationalError:
+        if column not in _columns(conn, table):
+            raise
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    _add_column(conn, "note_extractions", "max_tokens", "INTEGER")
+    # note_facts: fixed-key guard drop counts per row (counts only), and the number of
+    # calls made for this (doc_version, prompt_version, model); NULL on older rows = 1.
+    _add_column(conn, "note_facts", "guard_json", "TEXT")
+    _add_column(conn, "note_facts", "attempts", "INTEGER")

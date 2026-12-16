@@ -1,0 +1,61 @@
+"""Weight, length and head measurements per local day."""
+
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date
+
+from nicu.derive.timeutil import local_day
+
+TREND_DAYS = 7
+
+
+@dataclass(frozen=True)
+class Point:
+    value: float
+    at: str
+    source: str
+
+
+@dataclass(frozen=True)
+class Growth:
+    latest: Point | None
+    change_g: float | None
+    trend_7d: list[Point] = field(default_factory=list)
+    length: Point | None = None
+    head: Point | None = None
+
+
+def daily_points(conn: sqlite3.Connection, key: str, kind: str, tz: str, today: date) -> list[Point]:
+    """One point per local day (<= today), ordered by day.
+
+    Within a day an API value beats a note value; among equals the latest `at` wins.
+    """
+    rows = conn.execute(
+        "SELECT value, at, source FROM measurements "
+        "WHERE patient_key=? AND kind=? AND value IS NOT NULL ORDER BY at",
+        (key, kind),
+    )
+    best: dict[date, Point] = {}
+    for r in rows:
+        day = local_day(r["at"], tz)
+        if day > today:
+            continue
+        p = Point(float(r["value"]), r["at"], r["source"])
+        cur = best.get(day)
+        if cur is None or (p.source == "api") >= (cur.source == "api"):
+            best[day] = p  # rows are time-ordered, so >= keeps the latest among equals
+    return [best[d] for d in sorted(best)]
+
+
+def growth(conn: sqlite3.Connection, key: str, tz: str, today: date) -> Growth:
+    weights = daily_points(conn, key, "weight_g", tz, today)
+    change = weights[-1].value - weights[-2].value if len(weights) >= 2 else None
+    length = daily_points(conn, key, "length_cm", tz, today)
+    head = daily_points(conn, key, "head_cm", tz, today)
+    return Growth(
+        latest=weights[-1] if weights else None,
+        change_g=change,
+        trend_7d=weights[-TREND_DAYS:],
+        length=length[-1] if length else None,
+        head=head[-1] if head else None,
+    )
