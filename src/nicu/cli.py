@@ -13,7 +13,9 @@ from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
+from nicu.tools import notes
 from nicu.tools.changes import build_changes, format_changes
+from nicu.tools.notes_report import build_notes_report, format_notes_report
 from nicu.tools.probe import build_probe, format_probe
 from nicu.tools.shape import shape_dump
 
@@ -35,7 +37,17 @@ def _parser() -> argparse.ArgumentParser:
         "--export", action="store_true", help="rewrite the JWKS from the stored key"
     )
     keygen.add_argument("--out", type=Path, default=Path("docs/jwks.json"))
-    for p in (auth, sync, wipe, probe, changes, shape, keygen):
+    explore = sub.add_parser(
+        "explore-notes", help="extract note facts with the Claude API; prints counts only"
+    )
+    explore.add_argument("--limit", type=int, default=None)
+    explore.add_argument("--model", default=notes.MODEL)
+    explore.add_argument("--yes", action="store_true", help="send the notes (default: estimate)")
+    explore.add_argument("--patient", default=None)
+    report = sub.add_parser("notes-report", help="counts-only report of stored note extractions")
+    report.add_argument("--model", default=notes.MODEL)
+    report.add_argument("--patient", default=None)
+    for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -174,6 +186,81 @@ def _cmd_shape_dump(cfg: Config, args) -> int:
     return 0
 
 
+def _patient_keys(cfg: Config, args) -> list[str] | None:
+    keys = [p.key for p in cfg.patients]
+    if args.patient is None:
+        return keys
+    return [args.patient] if args.patient in keys else None
+
+
+def _cmd_explore_notes(cfg: Config, args) -> int:
+    keys = _patient_keys(cfg, args)
+    if keys is None:
+        print("Unknown patient key.")
+        return 2
+    conn = connect(cfg.data_dir)
+    plan = notes.plan_extraction(conn, keys, args.model, args.limit)
+    est = notes.estimate(plan)
+    print(f"notes to send: {est['notes']}")
+    print(f"already extracted: {plan.already_done}")
+    print(f"too long (skipped): {len(plan.too_long)}")
+    print(f"estimated input tokens: {est['input_tokens']}")
+    print(f"estimated cost: ${est['cost_usd']:.2f}")
+    print(
+        f"note: assumes {notes.ASSUMED_OUTPUT_TOKENS} output tokens per note; "
+        "always-on thinking can add more; real cost may be 2-3x"
+    )
+    if not args.yes:
+        print("Re-run with --yes to send them.")
+        return 0
+    if notes.sdk_debug_logging_requested():
+        print("Refusing to send notes while ANTHROPIC_LOG is set to debug. Unset it first.")
+        return 2
+    try:
+        key = notes.resolve_api_key()
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Could not read the API key ({type(exc).__name__}).")
+        return 1
+    if key is None:
+        print(
+            "No API key: set ANTHROPIC_API_KEY or store it in the Keychain "
+            f"(service {notes.KEYRING_SERVICE}, account {notes.KEYRING_USERNAME})."
+        )
+        return 2
+    try:
+        client = notes.make_anthropic_client(key)
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Could not create the API client ({type(exc).__name__}).")
+        return 1
+    try:
+        stats = notes.run_extractions(
+            conn, client, plan, args.model, lambda: datetime.now(UTC), progress=print
+        )
+    except KeyboardInterrupt:
+        print("Interrupted. Results received so far are stored; re-run to resume.")
+        return 130
+    except Exception as exc:  # noqa: BLE001 - class name only; results so far are stored
+        print(f"Run stopped by an unexpected error ({type(exc).__name__}). Results so far are stored.")
+        return 1
+    print("api errors: " + (", ".join(f"{k}={v}" for k, v in sorted(stats.api_errors.items())) or "none"))
+    if stats.stopped_early:
+        print("Stopped early: the first results were all API errors. Nothing more was sent.")
+    rep = build_notes_report(conn, keys, args.model)
+    usage = {"input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens}
+    print(format_notes_report(rep, usage=usage))
+    return 1 if stats.stopped_early else 0
+
+
+def _cmd_notes_report(cfg: Config, args) -> int:
+    keys = _patient_keys(cfg, args)
+    if keys is None:
+        print("Unknown patient key.")
+        return 2
+    conn = connect(cfg.data_dir)
+    print(format_notes_report(build_notes_report(conn, keys, args.model)))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -189,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
         "probe": _cmd_probe,
         "changes": _cmd_changes,
         "shape-dump": _cmd_shape_dump,
+        "explore-notes": _cmd_explore_notes,
+        "notes-report": _cmd_notes_report,
     }
     return commands[args.command](cfg, args)
 

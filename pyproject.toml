@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "NICU dashboard built on Epic FHIR data"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["httpx", "keyring", "PyJWT[crypto]", "cryptography"]
+dependencies = ["httpx", "keyring", "PyJWT[crypto]", "cryptography", "anthropic", "pydantic"]
 
 [project.optional-dependencies]
 dev = ["pytest", "respx", "ruff"]

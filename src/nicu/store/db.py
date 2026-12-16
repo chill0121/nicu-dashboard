@@ -33,6 +33,18 @@ CREATE TABLE IF NOT EXISTS sync_patient_results (
     unavailable_json TEXT NOT NULL,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS note_extractions (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    model TEXT NOT NULL,
+    status TEXT NOT NULL,
+    extraction_json TEXT,
+    created_at TEXT NOT NULL,
+    max_tokens INTEGER,
+    UNIQUE (patient_key, doc_id, text_hash, prompt_version, model)
+);
 """
 
 
@@ -47,4 +59,12 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(note_extractions)")}
+    if "max_tokens" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE note_extractions ADD COLUMN max_tokens INTEGER")
