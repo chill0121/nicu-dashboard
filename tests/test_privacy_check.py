@@ -123,3 +123,13 @@ def test_staged_files_git_argv(monkeypatch):
         "git", "diff", "--cached", "--no-renames", "--name-only", "--diff-filter=ACM", "-z",
     ]
     assert calls[1] == ["git", "show", ":a.txt"]
+
+
+def test_privacy_check_allows_timezone_and_ai_keys(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text(
+        'timezone = "America/Los_Angeles"\n'
+        '[ai]\nmodel = "claude-sonnet-5-5"\nmax_notes_per_run = 60\n'
+        "max_usd_per_run = 2.0\nmax_workers = 4\n"
+    )
+    assert pc.config_values([p]) == {}

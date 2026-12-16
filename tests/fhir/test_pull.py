@@ -200,3 +200,44 @@ def test_auth_expired_on_binary_propagates(memory_keyring):
     respx.get(BASE + "Binary/b1").respond(401)
     with pytest.raises(AuthExpired):
         pull_patient(client, "P1")
+
+
+@respx.mock
+def test_pull_skips_binary_when_callback_says_current(memory_keyring):
+    client = _client(memory_keyring)
+    _doc_setup(["Binary/b1", "Binary/b2"])
+    b1 = respx.get(BASE + "Binary/b1").respond(
+        200, json={"resourceType": "Binary", "id": "b1"}
+    )
+    b2 = respx.get(BASE + "Binary/b2").respond(
+        200, json={"resourceType": "Binary", "id": "b2"}
+    )
+    seen = []
+
+    def skip(docref, url):
+        seen.append((docref["id"], url))
+        return url == "Binary/b1"
+
+    result = pull_patient(client, "P1", skip_binary=skip)
+    assert not b1.called and b2.called
+    assert ("d0", "Binary/b1") in seen
+    got = {(r["resourceType"], r["id"]) for r in result.resources}
+    assert ("DocumentReference", "d0") in got and ("DocumentReference", "d1") in got
+    assert ("Binary", "b1") not in got and ("Binary", "b2") in got
+
+
+@respx.mock
+def test_shared_binary_fetched_if_any_citing_docref_needs_it(memory_keyring):
+    client = _client(memory_keyring)
+    _doc_setup(["Binary/shared", "Binary/shared"])
+    shared = respx.get(BASE + "Binary/shared").respond(
+        200, json={"resourceType": "Binary", "id": "shared"}
+    )
+    asked = []
+
+    def skip(docref, url):
+        asked.append(docref["id"])
+        return docref["id"] == "d0"
+
+    pull_patient(client, "P1", skip_binary=skip)
+    assert sorted(asked) == ["d0", "d1"] and shared.call_count == 1

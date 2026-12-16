@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import datetime
 from enum import StrEnum
@@ -20,6 +21,15 @@ VOLATILE_SUBEXTENSIONS = {
         "dateAsserted",
     )
 }
+
+
+_BINARY_REF = re.compile(r"(?:^|/)Binary/([^/?#]+)$")
+
+
+def binary_id(url: str) -> str | None:
+    """The Binary id a note attachment URL points at, or None."""
+    match = _BINARY_REF.search(url)
+    return match.group(1) if match else None
 
 
 def _strip_volatile(extensions: list) -> list:

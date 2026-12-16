@@ -1,5 +1,6 @@
 """Full pull of one patient's records. Never records content, only labels."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -28,11 +29,15 @@ class PullResult:
     unavailable: list[str] = field(default_factory=list)
 
 
-def pull_patient(client: FhirClient, patient_fhir_id: str) -> PullResult:
+def pull_patient(
+    client: FhirClient,
+    patient_fhir_id: str,
+    skip_binary: Callable[[dict, str], bool] = lambda docref, url: False,
+) -> PullResult:
     result = PullResult()
     result.resources.append(client.read(f"Patient/{patient_fhir_id}"))
 
-    attachment_urls: list[str] = []
+    attachments: dict[str, list[dict]] = {}  # url -> every DocumentReference citing it
     for label, rtype, params in QUERIES:
         query = {k: v.format(patient=patient_fhir_id) for k, v in params.items()}
         try:
@@ -41,12 +46,16 @@ def pull_patient(client: FhirClient, patient_fhir_id: str) -> PullResult:
                 if rtype == "DocumentReference":
                     for content in resource.get("content", []):
                         url = content.get("attachment", {}).get("url")
-                        if url and url not in attachment_urls:
-                            attachment_urls.append(url)
+                        if url:
+                            attachments.setdefault(url, []).append(resource)
         except QueryUnavailable:
             result.unavailable.append(label)
 
-    for url in attachment_urls:
+    for url, docrefs in attachments.items():
+        # Ask every citing DocumentReference; fetch if any of them needs it.
+        verdicts = [skip_binary(docref, url) for docref in docrefs]
+        if all(verdicts):
+            continue
         try:
             result.resources.append(client.read(url))
         except (QueryUnavailable, ValueError, httpx.HTTPStatusError):

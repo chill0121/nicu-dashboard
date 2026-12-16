@@ -1,15 +1,18 @@
 """Load and validate the TOML config. Errors name keys, never values."""
 
+import math
 import os
 import tomllib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/nicu-dashboard"
 DEFAULT_CONFIG_PATH = DEFAULT_DATA_DIR / "config.toml"
 DEFAULT_KEYCHAIN_SERVICE = "nicu-dashboard"
 CLIENT_AUTH_MODES = ("none", "private_key_jwt")
+DEFAULT_TIMEZONE = "America/Los_Angeles"
 
 
 class ConfigError(Exception):
@@ -37,11 +40,21 @@ class FhirConfig:
 
 
 @dataclass(frozen=True)
+class AiConfig:
+    model: str = "claude-sonnet-5-5"
+    max_notes_per_run: int = 60
+    max_usd_per_run: float = 2.0
+    max_workers: int = 4
+
+
+@dataclass(frozen=True)
 class Config:
     fhir: FhirConfig
     patients: tuple[PatientConfig, ...]
     data_dir: Path
     keychain_service: str
+    timezone: str = DEFAULT_TIMEZONE
+    ai: AiConfig = AiConfig()
 
 
 def _get(table: dict, name: str, typ: type, where: str):
@@ -52,6 +65,49 @@ def _get(table: dict, name: str, typ: type, where: str):
     if not isinstance(val, typ) or (typ is int and isinstance(val, bool)):
         raise ConfigError(f"config key {full} must be {typ.__name__}")
     return val
+
+
+def _parse_timezone(raw: dict) -> str:
+    name = raw.get("timezone", DEFAULT_TIMEZONE)
+    if not isinstance(name, str):
+        raise ConfigError("config key timezone must be str")
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ConfigError("config key timezone must be an IANA time zone name") from None
+    return name
+
+
+def _parse_ai(raw: dict) -> AiConfig:
+    table = raw.get("ai", {})
+    if not isinstance(table, dict):
+        raise ConfigError("config section ai must be a table")
+    d = AiConfig()
+    model = _get(table, "model", str, "ai") if "model" in table else d.model
+    if not model:
+        raise ConfigError("config key ai.model must not be empty")
+    ints = {}
+    for name in ("max_notes_per_run", "max_workers"):
+        ints[name] = _get(table, name, int, "ai") if name in table else getattr(d, name)
+        if ints[name] < 1:
+            raise ConfigError(
+                "config key ai.max_workers must be between 1 and 8"
+                if name == "max_workers"
+                else f"config key ai.{name} must be at least 1"
+            )
+    if ints["max_workers"] > 8:
+        raise ConfigError("config key ai.max_workers must be between 1 and 8")
+    usd = table.get("max_usd_per_run", d.max_usd_per_run)
+    if isinstance(usd, bool) or not isinstance(usd, int | float):
+        raise ConfigError("config key ai.max_usd_per_run must be a number")
+    if not math.isfinite(usd) or usd <= 0:
+        raise ConfigError("config key ai.max_usd_per_run must be finite and positive")
+    return AiConfig(
+        model=model,
+        max_notes_per_run=ints["max_notes_per_run"],
+        max_usd_per_run=float(usd),
+        max_workers=ints["max_workers"],
+    )
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -127,4 +183,6 @@ def load_config(path: Path | None = None) -> Config:
         patients=tuple(patients),
         data_dir=data_dir,
         keychain_service=raw.get("keychain_service", DEFAULT_KEYCHAIN_SERVICE),
+        timezone=_parse_timezone(raw),
+        ai=_parse_ai(raw),
     )

@@ -45,7 +45,130 @@ CREATE TABLE IF NOT EXISTS note_extractions (
     max_tokens INTEGER,
     UNIQUE (patient_key, doc_id, text_hash, prompt_version, model)
 );
+
+CREATE TABLE IF NOT EXISTS measurements (
+    patient_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value REAL,
+    unit TEXT,
+    at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_id TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_measurements_patient_kind_at
+    ON measurements (patient_key, kind, at);
+CREATE TABLE IF NOT EXISTS labs (
+    patient_key TEXT NOT NULL,
+    resource_id TEXT,
+    code TEXT,
+    name TEXT,
+    value REAL,
+    value_text TEXT,
+    unit TEXT,
+    flag TEXT,
+    at TEXT NOT NULL,
+    ref_low REAL,
+    ref_high REAL,
+    first_seen TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_labs_patient_at ON labs (patient_key, at);
+CREATE TABLE IF NOT EXISTS stay (
+    patient_key TEXT PRIMARY KEY,
+    admitted_at TEXT,
+    discharged_at TEXT
+);
+CREATE TABLE IF NOT EXISTS notes (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    doc_version TEXT,
+    written_at TEXT,
+    type_label TEXT,
+    api_role_code TEXT,
+    api_role_label TEXT,
+    status TEXT,
+    text TEXT,
+    text_hash TEXT,
+    first_seen TEXT,
+    PRIMARY KEY (patient_key, doc_id)
+);
+CREATE INDEX IF NOT EXISTS idx_notes_patient_written ON notes (patient_key, written_at);
+CREATE TABLE IF NOT EXISTS note_facts (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    doc_version TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    model TEXT NOT NULL,
+    status TEXT NOT NULL,
+    facts_json TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    usd REAL,
+    created_at TEXT NOT NULL,
+    UNIQUE (patient_key, doc_id, doc_version, prompt_version, model)
+);
+CREATE TABLE IF NOT EXISTS feeds (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    volume_ml REAL,
+    duration_min REAL,
+    route TEXT,
+    milk TEXT,
+    idfs_text TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_feeds_patient_at ON feeds (patient_key, at);
+CREATE TABLE IF NOT EXISTS brady_events (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    count INTEGER,
+    time_text TEXT,
+    stimulation TEXT,
+    period_text TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_brady_events_patient_at ON brady_events (patient_key, at);
+CREATE TABLE IF NOT EXISTS visits (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    role TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_visits_patient_at ON visits (patient_key, at);
+CREATE TABLE IF NOT EXISTS note_events (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    category TEXT,
+    needs_followup INTEGER NOT NULL DEFAULT 0,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_note_events_patient_at ON note_events (patient_key, at);
+CREATE TABLE IF NOT EXISTS resp_support (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    mode TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_resp_support_patient_at ON resp_support (patient_key, at);
+CREATE TABLE IF NOT EXISTS followup_review (
+    dedupe_key TEXT PRIMARY KEY,
+    patient_key TEXT NOT NULL,
+    reviewed_by TEXT,
+    reviewed_at TEXT
+);
 """
+
+# Table ownership. Rebuilds clear and refill only their own group, plus the
+# measurements rows for their source: RAW_DERIVED with source='api'
+# (normalize.rebuild_normalized), FACT_DERIVED with source='note'
+# (extract.facts.rebuild_fact_tables). Persistent, never cleared: raw_resources,
+# sync_*, note_extractions, note_facts, followup_review.
+RAW_DERIVED = ("labs", "stay", "notes")
+FACT_DERIVED = ("feeds", "brady_events", "visits", "note_events", "resp_support")
 
 
 def connect(data_dir: Path) -> sqlite3.Connection:

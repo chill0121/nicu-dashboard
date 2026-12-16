@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from nicu.config import DEFAULT_DATA_DIR, ConfigError, load_config
+from nicu.config import DEFAULT_DATA_DIR, AiConfig, ConfigError, load_config
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.toml"
 
@@ -129,3 +129,61 @@ def test_tls_key_wrong_type_names_key(tmp_path):
     with pytest.raises(ConfigError) as e:
         load_config(_https_config(tmp_path, "tls_cert = 5\n"))
     assert "fhir.tls_cert" in str(e.value)
+
+
+def test_config_ai_and_timezone_defaults_and_validation(tmp_path):
+    cfg = load_config(EXAMPLE)
+    assert cfg.timezone == "America/Los_Angeles"
+    assert cfg.ai == AiConfig(
+        model="claude-sonnet-5-5", max_notes_per_run=60, max_usd_per_run=2.0, max_workers=4
+    )
+    f = tmp_path / "c.toml"
+    f.write_text('timezone = "Mars/Olympus"\n' + EXAMPLE.read_text())
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "timezone" in str(e.value) and "Olympus" not in str(e.value)
+    f.write_text(
+        'timezone = "UTC"\n'
+        + EXAMPLE.read_text()
+        + "\n[ai]\nmodel = \"m\"\nmax_notes_per_run = 5\nmax_usd_per_run = 1\nmax_workers = 2\n"
+    )
+    cfg = load_config(f)
+    assert cfg.timezone == "UTC"
+    assert cfg.ai == AiConfig(model="m", max_notes_per_run=5, max_usd_per_run=1.0, max_workers=2)
+    f.write_text(EXAMPLE.read_text() + "\n[ai]\nmax_workers = 0\n")
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "ai.max_workers" in str(e.value)
+
+
+@pytest.mark.parametrize("workers", [0, 9])
+def test_ai_max_workers_must_be_1_to_8(tmp_path, workers):
+    f = tmp_path / "c.toml"
+    f.write_text(EXAMPLE.read_text() + f"\n[ai]\nmax_workers = {workers}\n")
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "ai.max_workers" in str(e.value) and "between 1 and 8" in str(e.value)
+
+
+@pytest.mark.parametrize("usd", ["0", "nan", "inf", "-inf", "-1.0"])
+def test_ai_max_usd_must_be_finite_and_positive(tmp_path, usd):
+    f = tmp_path / "c.toml"
+    f.write_text(EXAMPLE.read_text() + f"\n[ai]\nmax_usd_per_run = {usd}\n")
+    with pytest.raises(ConfigError) as e:
+        load_config(f)
+    assert "ai.max_usd_per_run" in str(e.value)
+
+
+def test_example_with_ai_block_uncommented_parses():
+    lines = EXAMPLE.read_text().splitlines()
+    start = lines.index("# [ai]")
+    for i in range(start, len(lines)):
+        lines[i] = lines[i].removeprefix("# ")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "c.toml"
+        f.write_text("\n".join(lines) + "\n")
+        cfg = load_config(f)
+    assert cfg.keychain_service == "nicu-dashboard"
+    assert cfg.ai == AiConfig()

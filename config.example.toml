@@ -3,6 +3,9 @@
 
 # Defaults to ~/Library/Application Support/nicu-dashboard
 # data_dir = "~/Library/Application Support/nicu-dashboard"
+# IANA time zone used for day boundaries. Default: America/Los_Angeles
+# timezone = "America/Los_Angeles"
+
 keychain_service = "nicu-dashboard"
 
 [fhir]
@@ -31,3 +34,10 @@ label = "Twin B"
 birth_date = 2026-01-01
 ga_weeks = 32
 ga_days = 0
+
+# Optional note-extraction limits (defaults shown).
+# [ai]
+# model = "claude-sonnet-5-5"
+# max_notes_per_run = 60
+# max_usd_per_run = 2.0
+# max_workers = 4

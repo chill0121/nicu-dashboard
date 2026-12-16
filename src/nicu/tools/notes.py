@@ -8,47 +8,36 @@ model free text, error text or the API key. Results live only in the local datab
 import base64
 import binascii
 import hashlib
-import logging
-import os
-import re
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from html.parser import HTMLParser
 from typing import Literal
 
 import anthropic
-import keyring
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from nicu.store.raw import latest_resources
-
-_SDK_LOGGERS = ("anthropic", "httpx2", "httpx", "httpcore")
-
-
-def quiet_sdk_logs() -> None:
-    """The SDK can log request bodies (ANTHROPIC_LOG=debug); keep its loggers at WARNING."""
-    for name in _SDK_LOGGERS:
-        logging.getLogger(name).setLevel(logging.WARNING)
-
-
-def sdk_debug_logging_requested() -> bool:
-    return os.environ.get("ANTHROPIC_LOG", "").strip().lower() == "debug"
-
-
-quiet_sdk_logs()  # after `import anthropic`, which configures logging on import
+from nicu.ai.client import (  # noqa: F401 - re-exported for callers and tests
+    API_BASE_URL,
+    KEYRING_SERVICE,
+    KEYRING_USERNAME,
+    ApiKey,
+    error_kind,
+    make_anthropic_client,
+    quiet_sdk_logs,
+    resolve_api_key,
+    sdk_debug_logging_requested,
+)
+from nicu.ai.text import html_to_text, name_like_words
+from nicu.store.raw import binary_id, latest_resources
 
 MODEL = "claude-opus-5-5"
 PROMPT_VERSION = "notes-explore-v1"
 MAX_NOTE_CHARS = 60_000
 MAX_TOKENS = 4000
 MAX_WORKERS = 4
-KEYRING_SERVICE = "nicu-dashboard-anthropic"
-KEYRING_USERNAME = "api-key"
 INPUT_USD_PER_MTOK = 4.0
 OUTPUT_USD_PER_MTOK = 20.0
 ASSUMED_OUTPUT_TOKENS = 1000
@@ -164,112 +153,6 @@ words (for example "kangaroo care"). Never names, numbers or sentences.
 """
 
 
-# --- API key -------------------------------------------------------------------
-class ApiKey:
-    """Holds the key; repr/str never show it. Only reveal() returns it."""
-
-    __slots__ = ("_value",)
-
-    def __init__(self, value: str):
-        self._value = value
-
-    def reveal(self) -> str:
-        return self._value
-
-    def __repr__(self) -> str:
-        return "ApiKey(***)"
-
-    __str__ = __repr__
-
-
-def resolve_api_key() -> ApiKey | None:
-    """ANTHROPIC_API_KEY (when set and non-empty) overrides the Keychain entry."""
-    env = os.environ.get("ANTHROPIC_API_KEY")
-    if env:
-        return ApiKey(env)
-    stored = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
-    return ApiKey(stored) if stored else None
-
-
-API_BASE_URL = "https://api.anthropic.com"
-# Env vars the SDK would otherwise honour to redirect requests or add credentials/headers.
-_IGNORED_SDK_ENV = (
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "ANTHROPIC_PROFILE",
-)
-
-
-@contextmanager
-def _without_env(names: Iterable[str]):
-    saved = {n: os.environ.pop(n) for n in names if n in os.environ}
-    try:
-        yield
-    finally:
-        os.environ.update(saved)
-
-
-def make_anthropic_client(key: ApiKey, http_client=None):
-    """Official host, API key only, no env-supplied headers/tokens, no OpenTelemetry."""
-    quiet_sdk_logs()
-    with _without_env(_IGNORED_SDK_ENV):
-        return anthropic.Anthropic(
-            api_key=key.reveal(),
-            auth_token=None,
-            base_url=API_BASE_URL,
-            default_headers={},
-            open_telemetry=False,
-            http_client=http_client,
-        )
-
-
-# --- note text -----------------------------------------------------------------
-_BLOCK_TAGS = {
-    "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt", "footer",
-    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "ol", "p", "pre", "section",
-    "table", "tbody", "td", "th", "thead", "tr", "ul",
-}
-
-
-class _TextExtractor(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self._skip = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self._skip += 1
-        elif tag in _BLOCK_TAGS:
-            self.parts.append(" ")
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self._skip = max(0, self._skip - 1)
-        elif tag in _BLOCK_TAGS:
-            self.parts.append(" ")
-
-    def handle_data(self, data):
-        if not self._skip:
-            self.parts.append(data)
-
-
-def html_to_text(html: str) -> str:
-    parser = _TextExtractor()
-    parser.feed(html)
-    parser.close()
-    return " ".join("".join(parser.parts).split())
-
-
-def name_like_words(text: str) -> set[str]:
-    """Lowercased words the note writes only capitalized (names, credentials)."""
-    words = re.findall(r"[A-Za-z]+", text)
-    capitalized = {w.lower() for w in words if w[0].isupper()}
-    lowercase = {w for w in words if w.islower()}
-    return capitalized - lowercase
-
-
 @dataclass(frozen=True)
 class EligibleNote:
     patient_key: str
@@ -279,9 +162,6 @@ class EligibleNote:
 
     def __repr__(self) -> str:
         return f"EligibleNote(chars={len(self.text)})"
-
-
-_BINARY_REF = re.compile(r"(?:^|/)Binary/([^/?#]+)$")
 
 
 def _is_html(ctype) -> bool:
@@ -316,8 +196,8 @@ def find_notes(conn: sqlite3.Connection, patient_key: str) -> list[EligibleNote]
             if not isinstance(att, dict) or not _is_html(att.get("contentType")):
                 continue
             url = att.get("url")
-            m = _BINARY_REF.search(url) if isinstance(url, str) else None
-            binary = binaries.get(m.group(1)) if m else None
+            bid = binary_id(url) if isinstance(url, str) else None
+            binary = binaries.get(bid) if bid else None
             text = _binary_text(binary) if binary else None
             if text is None:
                 continue
@@ -359,18 +239,6 @@ def _usage(resp) -> tuple[int, int]:
     return values[0], values[1]
 
 
-_ERROR_NAME = re.compile(r"[A-Za-z]{1,40}")
-
-
-def _error_kind(exc: BaseException) -> tuple[str, int | None]:
-    name = type(exc).__name__
-    code = getattr(exc, "status_code", None)
-    return (
-        name if _ERROR_NAME.fullmatch(name) else "(redacted)",
-        code if type(code) is int and 100 <= code <= 599 else None,
-    )
-
-
 def extract_note(client, model: str, text: str) -> Outcome:
     """SDK errors become status api_error with a sanitized kind; error text is discarded.
 
@@ -379,15 +247,15 @@ def extract_note(client, model: str, text: str) -> Outcome:
     try:
         resp = client.messages.create(**build_request(model, text))
     except anthropic.RateLimitError as exc:
-        return Outcome("api_error", error_kind=_error_kind(exc))
+        return Outcome("api_error", error_kind=error_kind(exc))
     except anthropic.APIStatusError as exc:
-        return Outcome("api_error", error_kind=_error_kind(exc))
+        return Outcome("api_error", error_kind=error_kind(exc))
     except anthropic.APITimeoutError as exc:
-        return Outcome("api_error", error_kind=_error_kind(exc))
+        return Outcome("api_error", error_kind=error_kind(exc))
     except anthropic.APIConnectionError as exc:
-        return Outcome("api_error", error_kind=_error_kind(exc))
+        return Outcome("api_error", error_kind=error_kind(exc))
     except anthropic.APIError as exc:
-        return Outcome("api_error", error_kind=_error_kind(exc))
+        return Outcome("api_error", error_kind=error_kind(exc))
     tokens = _usage(resp)
     stop = getattr(resp, "stop_reason", None)
     if stop == "refusal":

@@ -1,6 +1,8 @@
 """FHIR R4 client. Errors carry resource types and status codes only."""
 
-from collections.abc import Iterator
+import random
+import time
+from collections.abc import Callable, Iterator
 
 import httpx
 
@@ -8,6 +10,14 @@ from nicu.fhir.oauth import AuthExpired, TokenManager
 
 MAX_PAGES = 200
 ACCEPT = "application/fhir+json"
+MAX_ATTEMPTS = 3
+RETRY_STATUSES = (502, 503, 504)
+RETRY_ERRORS = (
+    httpx.ConnectTimeout,
+    httpx.ConnectError,
+    httpx.ReadTimeout,
+    httpx.RemoteProtocolError,
+)
 
 
 class QueryUnavailable(Exception):
@@ -18,10 +28,19 @@ class QueryUnavailable(Exception):
 
 
 class FhirClient:
-    def __init__(self, http: httpx.Client, base_url: str, tokens: TokenManager):
+    def __init__(
+        self,
+        http: httpx.Client,
+        base_url: str,
+        tokens: TokenManager,
+        sleep: Callable[[float], None] = time.sleep,
+        jitter: Callable[[], float] = lambda: random.uniform(0, 0.25),
+    ):
         self._http = http
         self._base = base_url
         self._tokens = tokens
+        self._sleep = sleep
+        self._jitter = jitter
 
     def _get(self, url: str, params: dict[str, str] | None, resource_type: str) -> dict:
         if not url.startswith(self._base):
@@ -38,11 +57,20 @@ class FhirClient:
         return resp.json()
 
     def _send(self, url: str, params, token: str) -> httpx.Response:
-        return self._http.get(
-            url,
-            params=params,
-            headers={"Accept": ACCEPT, "Authorization": f"Bearer {token}"},
-        )
+        """GET with up to MAX_ATTEMPTS tries on transient failures (1 s, then 2 s)."""
+        headers = {"Accept": ACCEPT, "Authorization": f"Bearer {token}"}
+        for attempt in range(MAX_ATTEMPTS):
+            last = attempt == MAX_ATTEMPTS - 1
+            try:
+                resp = self._http.get(url, params=params, headers=headers)
+            except RETRY_ERRORS:
+                if last:
+                    raise
+            else:
+                if resp.status_code not in RETRY_STATUSES or last:
+                    return resp
+            self._sleep(1 * 2**attempt + self._jitter())
+        raise AssertionError("unreachable")
 
     def search(self, resource_type: str, params: dict[str, str]) -> Iterator[dict]:
         url: str = f"{self._base}{resource_type}"

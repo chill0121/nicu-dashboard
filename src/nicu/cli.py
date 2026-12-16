@@ -10,6 +10,7 @@ import httpx
 from nicu.config import Config, ConfigError, load_config
 from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
 from nicu.fhir.oauth import LoginError, run_local_login
+from nicu.locking import AlreadyRunning, file_lock
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
@@ -26,6 +27,9 @@ def _parser() -> argparse.ArgumentParser:
     auth = sub.add_parser("auth", help="log in to MyChart for one patient")
     auth.add_argument("patient_key")
     sync = sub.add_parser("sync", help="pull everything for every patient")
+    sync.add_argument(
+        "--full-binaries", action="store_true", help="re-download every note's content"
+    )
     wipe = sub.add_parser("wipe", help="delete the local database and tokens")
     wipe.add_argument("--yes", action="store_true")
     probe = sub.add_parser("probe", help="counts-only status report")
@@ -88,6 +92,15 @@ def _cmd_auth(cfg: Config, args) -> int:
 
 
 def _cmd_sync(cfg: Config, args) -> int:
+    try:
+        with file_lock(cfg.data_dir / "sync.lock"):
+            return _do_sync(cfg, args.full_binaries)
+    except AlreadyRunning:
+        print("Another sync is already running.")
+        return 3
+
+
+def _do_sync(cfg: Config, full_binaries: bool = False) -> int:
     conn = connect(cfg.data_dir)
     with httpx.Client(timeout=60) as http:
         run_id = run_sync(
@@ -97,6 +110,7 @@ def _cmd_sync(cfg: Config, args) -> int:
             http,
             "manual",
             lambda: datetime.now(UTC),
+            full_binaries=full_binaries,
         )
     status = conn.execute("SELECT status FROM sync_runs WHERE id=?", (run_id,)).fetchone()[0]
     print(f"Sync run {run_id}: {status}")
