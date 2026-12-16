@@ -380,3 +380,65 @@ Each milestone ends with a commit checkpoint: the parent runs the git commands.
 | Native launchd, not Docker; database in `~/Library/Application Support` | Builder's call |
 | Google Routes API for drive time; NWS for weather | Builder's call |
 | Notes in plain text with version history; verbatim-quote guard on every AI-extracted item | Builder's call |
+
+## 10. Revisions after real data (2026-12-15)
+
+The real-account check (milestone 3) and the notes explorer (about 240 notes, run by the parents) changed several choices. Where this section differs from §6, **this section wins**. Findings: `docs/decisions/2026-12-09-sandbox-findings.md`. Pending: the release-lag measurement (go criterion), due after a day of hourly syncs.
+
+### 10.1 Go criterion, as met
+The go criterion changes from "progress notes arrive within about a day" to: notes from physicians, nurses and dietitians exist and arrive daily, and the median release lag is about 24 hours or less. Met so far: daily physician notes (about one per child per day), nursing notes, 8 dietitian notes (typed "CarePlan Notes" with no API role), therapy, respiratory, lactation and social work notes. Open: the lag number.
+
+### 10.2 Data sources (what comes from where)
+- **Structured API (wins over notes):** vitals (heart rate, respiratory rate, SpO2, temperature, blood pressure) and about 21 weights per child from Observation; labs from Observation and DiagnosticReport; admission time from Encounter.
+- **Notes (the core):** weights not in Observation, feeds (volume, duration, route), feeding scores, bradycardia and apnea events, respiratory support, medications, specialist visits, plans, discharge planning. Author profession comes from the note text (AI-read) and the NUCC code when the API gives one.
+- **Not available from the API:** medications, conditions, care plans, immunizations (empty). Dietitians are not identifiable by API role.
+- **Binary note content changes on every read** (volatile). Plan 2 fetches a note's text once, and again only when its DocumentReference changes, and does not hash Binary data for change detection. Plan 2 also adds retries with backoff on connection errors.
+
+### 10.3 Notes AI step (replaces §6.4's model and cost lines)
+- **Model:** `claude-sonnet-5-5` at low effort by default (config can change it). Measured cost: about $0.009 per note, so new notes cost cents per day and the backfill about $2. Same quote-guard and "from note" tagging as §6.4.
+- **New or changed extractions:**
+  - **Feeds:** volume per feed in mL **and minutes per feed** ("28 mL in 25 min"), route (breast, bottle, tube), milk type.
+  - **IDFS scores:** the Infant-Driven Feeding scales as written in the note (readiness and quality scores and any technique notes). The code stores the text of the score exactly as written and never infers one.
+  - **Bradycardia and apnea events:** count in the period the note covers, the time of each event if stated, whether stimulation was needed. Used for the daily tracker (10.4).
+  - **Specialists seen:** which profession visited or wrote (physical, occupational, speech, music and developmental therapy, lactation, dietitian, respiratory therapy, social work, case management), with the note time. Used for "who visited" (10.4).
+  - Weights, measurements and notable events as in §6.4.
+- If a value is not stated in the notes, the dashboard shows "not stated", never a computed or guessed value.
+
+### 10.4 Overview card additions (replaces the card in §6.7)
+Per child, in this order:
+1. Age (day of life, corrected age) and NICU stay (days).
+2. Weight with the change since the last weight and a 7-day trend; length and head when available.
+3. **Feeding:** latest "xx mL over xx min", route, and the latest IDFS scores (tagged "from note").
+4. **Bradycardia tracker (daily):** events today, **time since the last event**, and a small 7-day count strip. Tagged "from notes, may be incomplete". When a note gives a count but no times, the card shows the count and the note time and says "time not stated".
+5. Respiratory support.
+6. **Who visited:** last seen per specialty (for example "Dietitian 2 days ago", "Lactation today", "Music therapy yesterday"), from the notes' authors and times.
+7. Count of new results and the latest notable event.
+8. Open follow-ups.
+Every item links to its source note on the detail page (parents only).
+
+### 10.5 Follow-ups (amends §6.5)
+- Bradycardia and apnea are a **daily tracker** (10.4), not follow-up items.
+- The infrequent items stay follow-ups: head ultrasound, eye exam or screening, anemia monitoring, jaundice or phototherapy, medication changes, transfusions, infections or antibiotics, planned tests, discharge planning and teaching.
+- Lab flags and computed patterns are as in §6.5.
+
+### 10.6 Who sees what (amends §6.9)
+- **Family:** the overview page only, including its content in 10.4. Detail pages, notes, labs, follow-up review and every URL under them return "not allowed" for family. A family member sees no link to them.
+- **Parents:** everything. Only parents mark follow-ups reviewed. Family may use Refresh.
+- Enforced in the app from the Cloudflare Access email and the config mapping, not only in the page layout (every detail route checks the role).
+
+### 10.7 Plan split
+The remaining work is three plans, in this order:
+- **Plan 2, data pipeline:** sync hardening (retries, fetch Binary once, the sync lock), normalization (measurements, events, feeds, specialist visits, notes with versions), the extraction step above with the quote guard and cost log, follow-up and tracker computation, and a synthetic NICU stay generator. Tested end to end on synthetic data.
+- **Plan 3, web app:** FastAPI + HTMX pages (overview, detail), roles, refresh button, design review and parent review #1.
+- **Plan 4, running it:** launchd scheduling and catch-up, drive time and weather, the Cloudflare domain, tunnel and Access policy, parent review #2 on real data.
+
+### 10.8 Decisions
+| Decision | By |
+|---|---|
+| Feeding shows volume and duration; IDFS scores shown as written in the notes | Parents |
+| Overview shows everything on the card plus which specialists visited | Parents |
+| Bradycardia events are tracked daily (count, time since last); other follow-ups are infrequent items | Parents |
+| Family sees the overview only; parents see everything | Parents |
+| Notes AI default model Sonnet 5.5 at low effort; about $0.009 per note | Parents |
+| Dietitian check: dietitian notes exist (typed "CarePlan Notes") | Measured |
+| Plan split into data pipeline, web app, running it | Builder's call |
