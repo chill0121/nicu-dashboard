@@ -377,3 +377,116 @@ def test_privacy_sentinels_never_reach_report(tmp_path, memory_keyring):
     assert a["note_roles"] and a["key_vitals"] == {"weight": 1}
     assert any("(redacted)" in k for k in a["note_roles"])
     assert S not in json.dumps(rep) and S not in format_probe(rep)
+
+
+# --- Task 11: note age buckets (counts only, never dates) ---
+def _age_notes(tmp_path, specs):
+    """specs: (id, hours_before_NOW or a raw date string, display)."""
+    conn = connect(tmp_path)
+    for rid, age, display in specs:
+        when = NOW - timedelta(hours=age) if not isinstance(age, str) else None
+        note = _note(rid, when, display)
+        if isinstance(age, str):
+            note["date"] = age
+        upsert_raw(conn, "twin_a", note, T1)
+    rep = build_probe(conn, TokenStore("svc-probe"), _cfg(tmp_path), NOW)
+    return rep["twin_a"], rep
+
+
+def test_note_age_bucket_boundaries(tmp_path, memory_keyring):
+    P = "Progress Note"
+    a, _ = _age_notes(
+        tmp_path,
+        [
+            ("n1", 0, P), ("n2", 23.9, P),
+            ("n3", 24, P), ("n4", 71.9, P),
+            ("n5", 72, P), ("n6", 167, P),
+            ("n7", 168, P),
+            ("n8", 336, P),
+            ("n9", 720, P), ("n10", 5000, P),
+            ("c1", 1, "Consult"),
+        ],
+    )
+    b = a["note_age_buckets"]
+    assert b[P] == {"<1d": 2, "1-3d": 2, "3-7d": 2, "7-14d": 1, "14-30d": 1, ">30d": 2}
+    assert list(b[P]) == ["<1d", "1-3d", "3-7d", "7-14d", "14-30d", ">30d"]
+    assert b["Consult"] == {"<1d": 1}  # zero buckets omitted
+
+
+def test_note_age_unparseable_skipped_and_labels_sanitized(tmp_path, memory_keyring):
+    a, _ = _age_notes(
+        tmp_path,
+        [("n1", "garbage", "Progress Note"), ("n2", 5, "<TYPE-SENTINEL>"), ("n3", 6, "Progress Note")],
+    )
+    assert a["note_age_buckets"] == {"(redacted)": {"<1d": 1}, "Progress Note": {"<1d": 1}}
+
+
+def test_note_span_and_per_day_distribution(tmp_path, memory_keyring):
+    P = "Progress Note"
+    # NOW is Feb 4 12:00 UTC. Per UTC day: Feb 4 x1, Feb 3 x2, Feb 2 x1, Feb 1 x3.
+    specs = [("a", 1, P), ("b", 20, P), ("c", 21, P)]
+    specs += [(f"d{i}", 60 + i, P) for i in range(4)]
+    a, _ = _age_notes(tmp_path, specs)
+    # span is 63h - 1h = 62h, i.e. 2 whole days
+    assert a["note_span_days"] == 2
+    assert a["notes_per_day_distribution"] == {"none": 0, "1": 2, "2-3": 2, "4+": 0}
+
+
+def test_per_day_distribution_counts_empty_days_and_4plus(tmp_path, memory_keyring):
+    P = "Progress Note"
+    # Feb 4 12:00 NOW: ages 0..3h are Feb 4 (4 notes); 100h -> Jan 31 08:00; gap days Feb 1-3 empty
+    a, _ = _age_notes(tmp_path, [("a", 0, P), ("b", 1, P), ("c", 2, P), ("d", 3, P), ("e", 100, P)])
+    assert a["note_span_days"] == 4
+    assert a["notes_per_day_distribution"] == {"none": 3, "1": 1, "2-3": 0, "4+": 1}
+
+
+def test_no_dated_notes_gives_empty_age_info(tmp_path, memory_keyring):
+    a, rep = _age_notes(tmp_path, [("n1", "garbage", "Progress Note")])
+    assert a["note_age_buckets"] == {}
+    assert a["note_span_days"] is None
+    assert a["notes_per_day_distribution"] == {"none": 0, "1": 0, "2-3": 0, "4+": 0}
+    assert "note days: none=0, 1=0, 2-3=0, 4+=0" in format_probe(rep)
+
+
+def test_age_lines_print_no_dates(tmp_path, memory_keyring):
+    P = "Progress Note"
+    _, rep = _age_notes(tmp_path, [("a", 1, P), ("b", 30, P), ("c", 30.5, P), ("d", 100, "Consult")])
+    text = format_probe(rep)
+    assert "  note age Progress Note: <1d=1, 1-3d=2" in text
+    assert "  note age Consult: 3-7d=1" in text
+    assert "  note days: none=" in text
+    assert "2026" not in text and "T12:" not in text
+
+
+# --- Task 11 fix round 1: UTC calendar days and overflow ---
+def test_per_day_uses_utc_day_not_local_day(tmp_path, memory_keyring):
+    # Adjacent local days (-05:00) that are the same UTC day (Feb 4)
+    a, _ = _age_notes(
+        tmp_path,
+        [("a", "2026-02-03T23:30:00-05:00", "Progress Note"),
+         ("b", "2026-02-04T00:30:00-05:00", "Progress Note")],
+    )
+    assert a["notes_per_day_distribution"] == {"none": 0, "1": 0, "2-3": 1, "4+": 0}
+    assert a["note_span_days"] == 0
+
+
+def test_per_day_straddling_utc_midnight(tmp_path, memory_keyring):
+    # Same local day (-05:00) but 23:30 UTC Feb 3 and 00:30 UTC Feb 4
+    a, _ = _age_notes(
+        tmp_path,
+        [("a", "2026-02-03T18:30:00-05:00", "Progress Note"),
+         ("b", "2026-02-03T19:30:00-05:00", "Progress Note")],
+    )
+    assert a["notes_per_day_distribution"] == {"none": 0, "1": 2, "2-3": 0, "4+": 0}
+
+
+def test_overflowing_date_is_treated_as_unparseable(tmp_path, memory_keyring):
+    # Valid ISO, but converting to UTC leaves the supported datetime range.
+    a, rep = _age_notes(
+        tmp_path,
+        [("a", "0001-01-01T00:00:00+05:00", "Progress Note"), ("b", 5, "Progress Note")],
+    )
+    assert a["note_age_buckets"] == {"Progress Note": {"<1d": 1}}
+    assert a["note_span_days"] == 0
+    assert a["notes_per_day_distribution"] == {"none": 0, "1": 1, "2-3": 0, "4+": 0}
+    format_probe(rep)

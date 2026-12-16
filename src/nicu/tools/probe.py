@@ -18,7 +18,7 @@ import re
 import sqlite3
 import statistics
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from nicu.config import Config
 from nicu.secrets import TokenStore
@@ -100,6 +100,46 @@ def _parse(value) -> datetime | None:
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+_BUCKETS = (("<1d", 24), ("1-3d", 72), ("3-7d", 168), ("7-14d", 336), ("14-30d", 720), (">30d", None))
+_DAY_KEYS = ("none", "1", "2-3", "4+")
+
+
+def _bucket(age_hours: float) -> str:
+    for name, upper in _BUCKETS:
+        if upper is None or age_hours < upper:
+            return name
+    return _BUCKETS[-1][0]  # pragma: no cover
+
+
+def _age_info(typed_dates: list[tuple[str, datetime]], now: datetime) -> tuple[dict, int | None, dict]:
+    """Buckets per type, span in whole days, and per-UTC-day note-count distribution (no dates)."""
+    usable = []
+    for label, dt in typed_dates:
+        try:
+            usable.append((label, dt, dt.astimezone(UTC).date()))
+        except (OverflowError, ValueError):  # outside the supported range: treat as unparseable
+            continue
+    typed_dates = [(label, dt) for label, dt, _ in usable]
+    per_type: dict[str, Counter] = {}
+    for label, dt in typed_dates:
+        per_type.setdefault(label, Counter())[_bucket((now - dt).total_seconds() / 3600)] += 1
+    buckets = {
+        label: {name: c[name] for name, _ in _BUCKETS if c[name]}
+        for label, c in sorted(per_type.items())
+    }
+    dist = dict.fromkeys(_DAY_KEYS, 0)
+    if not typed_dates:
+        return buckets, None, dist
+    stamps = [dt for _, dt in typed_dates]
+    span = (max(stamps) - min(stamps)).days
+    per_day = Counter(day for _, _, day in usable)
+    first = min(per_day)
+    for offset in range((max(per_day) - first).days + 1):
+        n = per_day.get(first + timedelta(days=offset), 0)
+        dist["none" if n == 0 else "1" if n == 1 else "2-3" if n <= 3 else "4+"] += 1
+    return buckets, span, dist
 
 
 def _label(value) -> str:
@@ -193,6 +233,7 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
         types: Counter = Counter()
         ctypes: Counter = Counter()
         dates: dict[str, datetime] = {}
+        typed_dates: list[tuple[str, datetime]] = []
         roles: Counter = Counter()
         ext_cats: Counter = Counter()
         author_refs: set = set()
@@ -220,6 +261,7 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
             dated = _parse(n.get("date"))
             if dated is not None:
                 dates[n["id"]] = dated
+                typed_dates.append((type_label, dated))
         newest = None
         if dates:
             newest = round((now - max(dates.values())).total_seconds() / 3600, 1)
@@ -242,6 +284,7 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
                 and c["code"] in _KEY_VITALS
             }
             vitals.update(labels)
+        age_buckets, span_days, per_day = _age_info(typed_dates, now)
         ends = _success_ends(conn, p.key)
         upper, lower = _lags(conn, p.key, dates, ends)
         gaps = [(b - a).total_seconds() / 3600 for a, b in itertools.pairwise(ends)]
@@ -260,6 +303,9 @@ def build_probe(conn: sqlite3.Connection, store: TokenStore, cfg: Config, now: d
             "observation_categories": _sorted(obs_cats),
             "key_vitals": _sorted(vitals),
             "newest_note_age_hours": newest,
+            "note_age_buckets": age_buckets,
+            "note_span_days": span_days,
+            "notes_per_day_distribution": per_day,
             "median_note_release_lag_hours_upper": round(statistics.median(upper), 1) if upper else None,
             "median_note_release_lag_hours_lower": round(statistics.median(lower), 1) if lower else None,
             "median_sync_interval_hours": round(statistics.median(gaps), 1) if gaps else None,
@@ -294,6 +340,10 @@ def format_probe(report: dict) -> str:
         lines.append("  observation categories: " + _kv(r["observation_categories"]))
         lines.append("  key vitals: " + _kv(r["key_vitals"]))
         lines.append(f"  newest note age (h): {r['newest_note_age_hours']}")
+        for label, b in r["note_age_buckets"].items():
+            lines.append(f"  note age {label}: {_kv(b)}")
+        lines.append(f"  note span (days): {r['note_span_days']}")
+        lines.append("  note days: " + _kv(r["notes_per_day_distribution"]))
         lines.append(f"  median release lag upper (h): {r['median_note_release_lag_hours_upper']}")
         lines.append(f"  median release lag lower (h): {r['median_note_release_lag_hours_lower']}")
         lines.append(f"  median sync interval (h): {r['median_sync_interval_hours']}")

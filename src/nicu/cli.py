@@ -13,6 +13,7 @@ from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
+from nicu.tools.changes import build_changes, format_changes
 from nicu.tools.probe import build_probe, format_probe
 from nicu.tools.shape import shape_dump
 
@@ -26,6 +27,7 @@ def _parser() -> argparse.ArgumentParser:
     wipe = sub.add_parser("wipe", help="delete the local database and tokens")
     wipe.add_argument("--yes", action="store_true")
     probe = sub.add_parser("probe", help="counts-only status report")
+    changes = sub.add_parser("changes", help="paths-only report of what changed between versions")
     shape = sub.add_parser("shape-dump", help="redacted JSON structure of stored data")
     keygen = sub.add_parser("keygen", help="create the confidential-client signing key")
     keygen.add_argument("--force", action="store_true", help="replace an existing key")
@@ -33,7 +35,7 @@ def _parser() -> argparse.ArgumentParser:
         "--export", action="store_true", help="rewrite the JWKS from the stored key"
     )
     keygen.add_argument("--out", type=Path, default=Path("docs/jwks.json"))
-    for p in (auth, sync, wipe, probe, shape, keygen):
+    for p in (auth, sync, wipe, probe, changes, shape, keygen):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -160,6 +162,12 @@ def _cmd_probe(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_changes(cfg: Config, args) -> int:
+    conn = connect(cfg.data_dir)
+    print(format_changes(build_changes(conn, cfg)))
+    return 0
+
+
 def _cmd_shape_dump(cfg: Config, args) -> int:
     conn = connect(cfg.data_dir)
     print(json.dumps(shape_dump(conn, cfg), indent=2, sort_keys=True))
@@ -179,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         "wipe": _cmd_wipe,
         "keygen": _cmd_keygen,
         "probe": _cmd_probe,
+        "changes": _cmd_changes,
         "shape-dump": _cmd_shape_dump,
     }
     return commands[args.command](cfg, args)
