@@ -1,0 +1,35 @@
+{% if status %}
+{% set r = refresh_info() %}
+{% set failed = r.state == "failed" or status.run_state == "failed" %}
+<section id="status" class="status{% if failed %} status-failed{% endif %}" aria-label="Update status" aria-live="polite"
+  {%- if r.state == "running" %} hx-get="/refresh/status" hx-trigger="every 3s" hx-target="#status" hx-swap="outerHTML"{% endif %}>
+  <div class="status-row">
+  {% if r.state == "running" %}
+  <p class="status-line">Refreshing... this can take a few minutes</p>
+  {% elif failed %}
+  <p class="status-line"><span aria-hidden="true">&#9888;</span> Update failed.
+    {% if status.last_success_text %}Last successful update: {{ status.updated_at_text }}.{% else %}No successful update yet.{% endif %}</p>
+  {% elif status.run_state == "ok" %}
+  <p class="status-line">Updated {{ status.updated_at_text }}</p>
+  {% else %}
+  <p class="status-line">Updated never</p>
+  {% endif %}
+  {% if is_parent %}
+  <form method="post" action="/refresh" hx-post="/refresh" hx-target="#status" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <button type="submit" class="button"{% if r.state == "running" %} disabled{% endif %}>Refresh</button>
+  </form>
+  {% endif %}
+  </div>
+  {% if failed and r.state != "running" %}
+  <p class="status-note">The numbers below may be out of date.
+    {% if is_parent %}Try Refresh, or ask the care team.{% else %}Ask a parent to refresh.{% endif %}</p>
+  {% endif %}
+  {% if r.locked and r.state != "running" %}
+  <p class="status-note">A scheduled update is running.</p>
+  {% endif %}
+  {% if refresh_notice %}
+  <p class="status-note">{{ refresh_notice }}</p>
+  {% endif %}
+  {% if show_drive_weather %}<p class="status-aux">Drive time and weather: not set up yet</p>{% endif %}
+</section>
+{% endif %}

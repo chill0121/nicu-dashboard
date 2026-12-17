@@ -205,13 +205,29 @@ CREATE TABLE IF NOT EXISTS followup_review (
     reviewed_by TEXT,
     reviewed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS summaries (
+    patient_key TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    summary_json TEXT,
+    through_note_at TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    usd REAL,
+    created_at TEXT NOT NULL,
+    attempts INTEGER,
+    UNIQUE (patient_key, local_date)
+);
 """
 
 # Table ownership. Rebuilds clear and refill only their own group, plus the
 # measurements rows for their source: RAW_DERIVED with source='api'
 # (normalize.rebuild_normalized), FACT_DERIVED with source='note'
 # (extract.facts.rebuild_fact_tables). Persistent, never cleared: raw_resources,
-# sync_*, note_extractions, note_facts, followup_review.
+# sync_*, note_extractions, note_facts, followup_review, summaries
+# (the daily AI summary rows; they hold guarded model output, same sensitivity as note_facts).
 RAW_DERIVED = ("labs", "stay", "notes")
 FACT_DERIVED = ("feeds", "brady_events", "visits", "note_events", "resp_support",
                 "idfs_scores", "feeding_orders", "intakes", "brady_status")

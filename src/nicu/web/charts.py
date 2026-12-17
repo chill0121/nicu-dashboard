@@ -9,11 +9,18 @@ from datetime import date
 from html import escape
 
 _PAD = 4
+_TICK = 13  # viewBox units; shown at about 0.9 scale on a phone, so 11 px or more
 
 
 def _fmt(v: float) -> str:
     """Compact number: no trailing zeros, never 'nan' or 'inf'."""
     return f"{v:.2f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
+
+
+def fmt_num(v: float) -> str:
+    """Display number with a thousands separator: 1543 -> "1,543", 3.5 -> "3.5"."""
+    text = f"{v:,.2f}".rstrip("0").rstrip(".")
+    return text
 
 
 def _finite(values: list[float]) -> list[float]:
@@ -65,16 +72,16 @@ def sparkline(values: list[float], *, width: int = 120, height: int = 28) -> str
 
 
 def line_chart(
-    points: list[tuple[date, float]], *, unit: str, width: int = 320, height: int = 140
+    points: list[tuple[date, float]], *, unit: str, width: int = 320, height: int = 150
 ) -> str:
     pts = sorted((d, float(v)) for d, v in points if math.isfinite(v))
     if not pts:
         body = (
             f'<text x="{width / 2:.1f}" y="{height / 2:.1f}" text-anchor="middle" '
-            'fill="currentColor" font-size="12">No data</text>'
+            'fill="currentColor" font-size="13">No data</text>'
         )
         return _svg(width, height, "No data", body)
-    left, right, top, bottom = 40, 8, 8, 22
+    left, right, top, bottom = 62, 8, 10, 26
     vals = [v for _, v in pts]
     xs = _xs(len(pts), left, width - right)
     ys = _scale(vals, top, height - bottom)
@@ -97,15 +104,15 @@ def line_chart(
         else ""
     )
     ylab = (
-        f'<text x="{left - 4}" y="{top + 4}" text-anchor="end" font-size="10" '
-        f'fill="currentColor">{escape(_fmt(max(vals)))}</text>'
-        f'<text x="{left - 4}" y="{height - bottom}" text-anchor="end" font-size="10" '
-        f'fill="currentColor">{escape(_fmt(min(vals)))}</text>'
+        f'<text x="{left - 4}" y="{top + 5}" text-anchor="end" font-size="{_TICK}" '
+        f'fill="currentColor">{escape(fmt_num(max(vals)))} {u}</text>'
+        f'<text x="{left - 4}" y="{height - bottom}" text-anchor="end" font-size="{_TICK}" '
+        f'fill="currentColor">{escape(fmt_num(min(vals)))} {u}</text>'
     )
     xlab = (
-        f'<text x="{left}" y="{height - 6}" font-size="10" fill="currentColor">'
+        f'<text x="{left}" y="{height - 6}" font-size="{_TICK}" fill="currentColor">'
         f"{first[0].isoformat()}</text>"
-        f'<text x="{width - right}" y="{height - 6}" text-anchor="end" font-size="10" '
+        f'<text x="{width - right}" y="{height - 6}" text-anchor="end" font-size="{_TICK}" '
         f'fill="currentColor">{last[0].isoformat()}</text>'
     )
     return _svg(width, height, label, ylab + xlab + line + dots)
@@ -149,3 +156,52 @@ def bar_strip(days: list[tuple[str, int | None, str]]) -> str:
 def _item(item: tuple[str, int | None]) -> str:
     lab, v = item
     return f"{v} on {lab}"
+
+
+def day_marks(days: list[tuple[str, int | None, str, str]]) -> str:
+    """Labelled day strip: (day label, count, kind, title) per day.
+
+    kind "count": filled bar with the number above it. "none": hollow box with "0"
+    (none reported). Any other kind: dashed outline with "?" (not stated). The marks differ
+    by shape and text, not only by tint.
+    """
+    bar_w, gap, base, text_h = 20, 10, 42, 14
+    height = 66
+    width = max(len(days), 1) * (bar_w + gap) + gap
+    recorded = [(lab, v) for lab, v, kind, _ in days if kind == "count" and v is not None]
+    top = max((v for _, v in recorded), default=0)
+    parts: list[str] = []
+    notes: list[str] = []
+    for i, (lab, v, kind, title) in enumerate(days):
+        x = gap + i * (bar_w + gap)
+        cx = x + bar_w / 2
+        tip = f"<title>{escape(title)}</title>"
+        if kind == "count" and v is not None:
+            h = 2 if top <= 0 else max(2.0, v / top * (base - text_h - 6))
+            y = base - h
+            mark = f'<rect x="{x}" y="{y:.1f}" width="{bar_w}" height="{h:.1f}" fill="currentColor"/>'
+            top_txt = str(v)
+        elif kind == "none":
+            y = base - 10
+            mark = (
+                f'<rect x="{x}" y="{y}" width="{bar_w}" height="10" fill="none" '
+                'stroke="currentColor" stroke-width="1.5"/>'
+            )
+            top_txt = "0"
+        else:
+            y = base - 10
+            mark = (
+                f'<rect x="{x}" y="{y}" width="{bar_w}" height="10" fill="none" '
+                'stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/>'
+            )
+            top_txt = "?"
+        parts.append(
+            f"<g>{tip}{mark}"
+            f'<text x="{cx:.1f}" y="{y - 3:.1f}" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{escape(top_txt)}</text>'
+            f'<text x="{cx:.1f}" y="{height - 5}" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{escape(lab)}</text></g>'
+        )
+        notes.append(title)
+    label = "Daily events: " + "; ".join(notes) if notes else "No data"
+    return _svg(width, height, label, "".join(parts))

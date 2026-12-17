@@ -1,0 +1,42 @@
+{% set sm = vm.summary %}
+{% set r = summary_info(key) %}
+<section id="summary" class="panel summary" aria-labelledby="h-summary"
+  {%- if r.state == "running" %} hx-get="/patient/{{ key }}/summary/status" hx-trigger="every 3s" hx-target="#summary" hx-swap="outerHTML"{% endif %}>
+  <h2 id="h-summary">Summary of the stay so far</h2>
+  {% if sm.none_yet %}
+  <p class="muted">No summary yet. The first one appears after the next daily run.</p>
+  {% else %}
+  <p class="muted">AI summary, checked against the notes</p>
+  <p class="muted">Through {{ sm.through_text }}</p>
+  <p class="muted">Written {{ sm.generated_text }}</p>
+  {% if sm.stale %}<p class="status-note">This summary is from {{ sm.generated_text }}. A newer one will appear after the next daily run.</p>{% endif %}
+  {% endif %}
+  <p class="summary-disclaimer"><strong>Not medical advice. Ask the care team.</strong></p>
+  {% for title, items in sm.sections %}
+  <div class="summary-section">
+    <h3>{{ title }}</h3>
+    <ul class="plain">
+      {% for it in items %}
+      <li class="summary-item">
+        <p>{{ it.text }}</p>
+        {% if it.sources %}<p class="muted summary-sources">Based on:
+          {% for s in it.sources %}<a href="{{ s.href }}">{{ s.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% if sm.last_attempt_failed %}<p class="status-note">The latest attempt did not produce a summary; showing the last good one.</p>{% endif %}
+  {% if r.state == "running" %}
+  <p class="status-note">Writing the summary... this can take a minute</p>
+  {% else %}
+  {% if r.state == "failed" %}<p class="status-note">The summary could not be updated just now. The earlier one is still shown.</p>{% endif %}
+  {% if r.locked %}<p class="status-note">An update is running. Try again in a few minutes.</p>{% endif %}
+  {% if summary_notice %}<p class="status-note">{{ summary_notice }}</p>{% endif %}
+  {% if is_parent %}
+  <form method="post" action="/patient/{{ key }}/summary" hx-post="/patient/{{ key }}/summary" hx-target="#summary" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <button type="submit" class="button">Regenerate now</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>

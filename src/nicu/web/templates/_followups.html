@@ -4,20 +4,33 @@
   <ul class="plain">
     {% for f in vm.followups %}
     <li class="followup{% if f.reviewed %} followup-reviewed{% endif %}" id="followup-{{ loop.index }}">
-      {% if f.reviewed %}<span class="status-text">Reviewed by {{ f.reviewed_by_text or "someone" }}</span>
-      {% else %}<span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{% endif %}
-      {{ f.label }} <span class="tag">{{ f.source_text }}</span>
-      {% if source_docs.get(f.dedupe_key) %}<a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a>{% endif %}
+      {% if f.reviewed %}
+      <p class="followup-main">{{ f.label }} - <span class="status-text">Reviewed by {{ f.reviewed_by_text or "someone" }}{% if f.reviewed_at_text %}, {{ f.reviewed_at_text }}{% endif %}</span> <span class="tag">{{ f.source_text }}</span></p>
+      {% else %}
+      <p class="followup-main"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></p>
+      {% endif %}
+      {% if not f.reviewed %}
+      {% if f.quote_available and f.quote_text %}
+      <blockquote class="followup-quote"><p class="quote-label">From the note:</p><p>{{ f.quote_text }}</p></blockquote>
+      {% endif %}
+      {% if f.ask_text %}<p class="followup-ask">{{ f.ask_text }}</p>{% endif %}
+      {% endif %}
+      {% if source_docs.get(f.dedupe_key) %}<p class="followup-link"><a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a></p>
+      {% elif f.source == "lab" %}<p class="followup-link"><a href="#tests">See test results</a></p>
+      {% elif f.source == "computed" %}<p class="followup-link"><a href="#growth">See growth chart</a></p>{% endif %}
       {% if is_parent and not f.reviewed %}
       <form method="post" action="/patient/{{ key }}/followup/{{ f.dedupe_key }}/review"
             hx-post="/patient/{{ key }}/followup/{{ f.dedupe_key }}/review" hx-target="#followups" hx-swap="outerHTML">
-        <button type="submit" class="button">Mark reviewed</button>
+        <button type="submit" class="button" aria-label="Mark reviewed: {{ f.label }}">Mark reviewed</button>
       </form>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
-  {% else %}
+  {% elif vm.has_data %}
   <p class="muted">Nothing flagged. The care team is the authority.</p>
+  {% else %}
+  <p class="muted">Nothing has been read from the notes yet.</p>
+  <p class="muted">No follow-up items read yet.</p>
   {% endif %}
 </section>

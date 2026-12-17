@@ -90,7 +90,7 @@ def test_full_note_page(setup):
     doc = conn.execute("SELECT doc_id FROM notes WHERE patient_key=?", (a,)).fetchone()[0]
     r = c.get(f"/patient/{a}/note/{doc}", headers=FAMILY)
     assert r.status_code == 200
-    assert "<pre" in r.text and "pre-wrap" in r.text
+    assert "<pre" in r.text and "style=" not in r.text  # pre-wrap lives in app.css
     assert f"/patient/{a}#note-{doc}" in r.text
     assert r.headers["cache-control"] == "no-store"
     assert c.get(f"/patient/{b}/note/{doc}", headers=PARENT).status_code == 404

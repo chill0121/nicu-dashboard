@@ -1,12 +1,19 @@
 {% extends "base.html" %}
-{% block title %}{{ note.type_label }} · NICU dashboard{% endblock %}
+{% block title %}{{ patient_label }}: {{ note.type_label }} · NICU dashboard{% endblock %}
 {% block content %}
 <p><a class="back" href="/patient/{{ key }}#note-{{ note.doc_id }}">&larr; Back to care team notes</a></p>
 <article class="panel">
   <header>
+    <p class="muted">{{ patient_label }}</p>
     <h1 class="note-title">{{ note.type_label }}</h1>
     <p class="muted">{{ note.role_label }} &middot; {{ note.written_local }}{% if note.version_count > 1 %} &middot; updated, {{ note.version_count }} versions{% endif %}</p>
   </header>
-  <pre class="note-text" style="white-space: pre-wrap">{{ note.text }}</pre>
+  <pre class="note-text">{{ note.text }}</pre>
 </article>
+{% if note.older_id or note.newer_id %}
+<nav class="note-nav" aria-label="Other notes">
+  {% if note.older_id %}<a href="/patient/{{ key }}/note/{{ note.older_id }}">&larr; Older note: {{ note.older_text }}</a>{% endif %}
+  {% if note.newer_id %}<a href="/patient/{{ key }}/note/{{ note.newer_id }}">Newer note: {{ note.newer_text }} &rarr;</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

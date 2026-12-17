@@ -74,8 +74,9 @@ def test_tags_and_brady_wording(db, page):
     assert "from note" in page.text
     assert brady.SOURCE_NOTE in page.text
     vm = build_overview(conn, cfg, NOW)
+    flat = " ".join(re.sub(r"<[^>]+>", " ", page.text.replace("&#39;", "'")).split())
     for c in vm.cards:
-        assert c.brady_text in page.text.replace("&#39;", "'")
+        assert " ".join(c.brady_text.split()) in flat
     # the "last recorded N days ago" text is shown unchanged where the tracker gives it
     if any("last recorded" in c.brady_text for c in vm.cards):
         assert "last recorded" in page.text
@@ -158,8 +159,8 @@ def test_user_name_in_page(db):
     assert "Family 1" in r.text
 
 
-def test_drive_time_placeholder(page):
-    assert "Drive time and weather: not set up yet" in page.text
+def test_drive_time_placeholder_hidden_until_plan_4(page):
+    assert "Drive time and weather" not in page.text  # Task 7b: SHOW_DRIVE_WEATHER is off
 
 
 def test_failed_last_run_shows_failure_and_last_success(db):
@@ -176,7 +177,7 @@ def test_failed_last_run_shows_failure_and_last_success(db):
     vm = build_overview(conn, cfg, NOW)
     assert vm.last_run_ok is False and vm.last_success_text
     assert "Update failed" in text
-    assert vm.last_success_text in text
+    assert vm.updated_at_text in text  # Task 7b: relative plus absolute time
     assert "Updated " not in text.replace("Update failed", "")
 
 

@@ -48,6 +48,17 @@ class AiConfig:
     max_workers: int = 4
 
 
+@dataclass(frozen=True)
+class SummaryConfig:
+    """Daily AI summary settings, read from the [ai] table (summary_* keys)."""
+
+    model: str = "claude-sonnet-5-5"
+    max_usd_per_run: float = 1.0
+    recent_days: int = 3
+
+
+MAX_SUMMARY_RECENT_DAYS = 30
+
 ROLES = ("parent", "family")
 
 
@@ -72,6 +83,7 @@ class Config:
     keychain_service: str
     timezone: str = DEFAULT_TIMEZONE
     ai: AiConfig = AiConfig()
+    summary: SummaryConfig = SummaryConfig()
     web: WebConfig = WebConfig()
 
 
@@ -126,6 +138,31 @@ def _parse_ai(raw: dict) -> AiConfig:
         max_usd_per_run=float(usd),
         max_workers=ints["max_workers"],
     )
+
+
+def _parse_summary(raw: dict) -> SummaryConfig:
+    table = raw.get("ai", {})
+    if not isinstance(table, dict):
+        raise ConfigError("config section ai must be a table")
+    d = SummaryConfig()
+    model = _get(table, "summary_model", str, "ai") if "summary_model" in table else d.model
+    if not model:
+        raise ConfigError("config key ai.summary_model must not be empty")
+    usd = table.get("summary_max_usd_per_run", d.max_usd_per_run)
+    if isinstance(usd, bool) or not isinstance(usd, int | float):
+        raise ConfigError("config key ai.summary_max_usd_per_run must be a number")
+    if not math.isfinite(usd) or usd <= 0:
+        raise ConfigError("config key ai.summary_max_usd_per_run must be finite and positive")
+    days = (
+        _get(table, "summary_recent_days", int, "ai")
+        if "summary_recent_days" in table
+        else d.recent_days
+    )
+    if not 1 <= days <= MAX_SUMMARY_RECENT_DAYS:
+        raise ConfigError(
+            f"config key ai.summary_recent_days must be between 1 and {MAX_SUMMARY_RECENT_DAYS}"
+        )
+    return SummaryConfig(model=model, max_usd_per_run=float(usd), recent_days=days)
 
 
 def _parse_web(raw: dict) -> WebConfig:
@@ -240,5 +277,6 @@ def load_config(path: Path | None = None) -> Config:
         keychain_service=raw.get("keychain_service", DEFAULT_KEYCHAIN_SERVICE),
         timezone=_parse_timezone(raw),
         ai=_parse_ai(raw),
+        summary=_parse_summary(raw),
         web=_parse_web(raw),
     )

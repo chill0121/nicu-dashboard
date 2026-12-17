@@ -86,6 +86,13 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--deployed", action="store_true", help="trust the Cloudflare Access header (no dev user)"
     )
+    summarize = sub.add_parser(
+        "summarize", help="write the daily AI summary per patient; prints counts only"
+    )
+    summarize.add_argument("--patient", default=None)
+    summarize.add_argument("--force", action="store_true",
+                           help="regenerate even when today's summary exists or no note is new")
+    summarize.add_argument("--yes", action="store_true", help="call the API (default: estimate)")
     synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
     syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
     syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
@@ -93,7 +100,7 @@ def _parser() -> argparse.ArgumentParser:
     syn_load.add_argument("--seed", type=int, default=1)
     syn_load.add_argument("--days", type=int, default=19)
     for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived,
-              regd, trace, serve):
+              regd, trace, serve, summarize):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -521,6 +528,72 @@ def _cmd_reguard(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_summarize(cfg: Config, args) -> int:
+    from nicu.summary.inputs import build_inputs
+    from nicu.summary.runner import estimate, skip_reason, summarize_patient
+
+    keys = _patient_keys(cfg, args)
+    if keys is None:
+        print("Unknown patient key.")
+        return 2
+    now = datetime.now(UTC)
+    conn = connect(cfg.data_dir)
+    if not args.yes:
+        print(f"model: {cfg.summary.model}; cap ai.summary_max_usd_per_run="
+              f"${cfg.summary.max_usd_per_run:.2f}")
+        for key in keys:
+            inputs = build_inputs(conn, key, cfg.timezone, now, cfg.summary.recent_days)
+            tokens, usd = estimate(cfg.summary.model, inputs)
+            why = skip_reason(conn, cfg, key, now, inputs, args.force)
+            tail = f"  skip: {why}" if why else ""
+            print(f"  {key}: input tokens ~{tokens}, estimated cost ${usd:.3f}{tail}")
+        print("Re-run with --yes to call the API.")
+        return 0
+    if notes.sdk_debug_logging_requested():
+        print("Refusing to send notes while ANTHROPIC_LOG is set to debug. Unset it first.")
+        return 2
+    try:
+        api_key = notes.resolve_api_key()
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Could not read the API key ({_class_name(exc)}).")
+        return 1
+    if api_key is None:
+        print(
+            "No API key: set ANTHROPIC_API_KEY or store it in the Keychain "
+            f"(service {notes.KEYRING_SERVICE}, account {notes.KEYRING_USERNAME})."
+        )
+        return 2
+    results = {}
+    spent = 0.0
+    client = None
+    try:
+        with file_lock(cfg.data_dir / LOCK_NAME):
+            for key in keys:
+                inputs = build_inputs(conn, key, cfg.timezone, now, cfg.summary.recent_days)
+                if skip_reason(conn, cfg, key, now, inputs, args.force) is None and client is None:
+                    client = notes.make_anthropic_client(api_key)  # only when a call can happen
+                res = summarize_patient(conn, client, cfg, key, now, force=args.force,
+                                        spent_usd=spent)
+                results[key] = res
+                spent += res.usd
+    except AlreadyRunning:
+        print("Another sync or pipeline is already running.")
+        return 3
+    except KeyboardInterrupt:
+        print("Interrupted. Summaries stored so far are kept.")
+        return 130
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Summaries stopped by an unexpected error ({_class_name(exc)}).")
+        return 1
+    for key, res in results.items():
+        drops = ",".join(f"{k}={v}" for k, v in res.drops.items())
+        print(f"  {key}: {res.status} tokens in={res.tokens[0]} out={res.tokens[1]} "
+              f"usd=${res.usd:.3f} drops({drops})")
+    attempted = [r for r in results.values() if not r.status.startswith("skipped")
+                 and r.status != "budget_stop"]
+    return 1 if attempted and all(r.status != "ok" for r in attempted) else 0
+
+
 def _cmd_serve(cfg: Config, args) -> int:
     import uvicorn
 
@@ -590,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         "reguard": _cmd_reguard,
         "brady-trace": _cmd_brady_trace,
         "serve": _cmd_serve,
+        "summarize": _cmd_summarize,
     }
     return commands[args.command](cfg, args)
 

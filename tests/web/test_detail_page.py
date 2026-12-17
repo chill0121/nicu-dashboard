@@ -9,7 +9,7 @@ from nicu.derive import brady
 from nicu.web.views import build_detail
 from tests.web.test_overview_page import NOW, PARENT, cfg_for, db, make_client  # noqa: F401
 
-SECTIONS = ["header", "summary", "followups", "growth", "feeds", "tests", "brady", "notes"]
+SECTIONS = ["header", "summary", "followups", "growth", "brady", "feeds", "tests", "notes"]
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_new_results_marked_with_text(detail):
     # new results (if any) carry words, not colour alone
     assert "Test results" in detail.text
     if 'class="tag new"' in detail.text:
-        assert "New result" in detail.text
+        assert "new result" in detail.text
 
 
 def test_unknown_key_404(db):
@@ -69,5 +69,5 @@ def test_sparse_twin_no_500(db):
     assert r.status_code == 200
     assert "not stated" in r.text
     assert "No notes yet" in r.text
-    for s in SECTIONS:
+    for s in ("header", "summary", "followups", "growth", "nodata", "notes"):  # empty ones fold
         assert f'id="{s}"' in r.text

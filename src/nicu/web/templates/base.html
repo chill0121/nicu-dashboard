@@ -9,11 +9,13 @@
 <script src="/static/htmx.min.js" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
   <a class="site-title" href="/">NICU dashboard</a>
-  <span class="who">{{ user_name }}</span>
+  <span class="who">Signed in as {{ user_name }}</span>
 </header>
-<main>
+<main id="main">
+{% include "_status.html" %}
 {% block content %}{% endblock %}
 </main>
 </body>

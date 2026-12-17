@@ -3,43 +3,89 @@
 {% block content %}
 {% set g = vm.growth %}
 {% set fd = vm.feeding %}
+{% set no_charts = not (g.weight or g.length or g.head) %}
+{% macro note_item(n) %}
+    <li id="note-{{ n.doc_id }}" class="note-item">
+      <p><strong>{{ n.type_label }}</strong> <span class="muted">{{ n.role_label }} &middot; {{ n.written_local }}</span>
+        {% if n.version_count > 1 %}<span class="tag">updated, {{ n.version_count }} versions</span>{% endif %}</p>
+      <p>{{ n.preview }}</p>
+      <p class="note-link"><a href="/patient/{{ key }}/note/{{ n.doc_id }}">Read full note</a></p>
+    </li>
+{% endmacro %}
 <p><a class="back" href="/">&larr; Overview</a></p>
 <section id="header" class="panel" aria-label="Header">
   <h1>{{ vm.header.label }}</h1>
-  <p class="muted">{{ vm.header.age_text }}</p>
-  <p class="muted">{{ vm.header.stay_text }}</p>
+  <p class="muted">Age: {{ vm.header.age_text }}</p>
+  <p class="muted">{% if vm.header.stay_text == "not stated" %}Time in NICU: not stated{% else %}{{ vm.header.stay_text }}{% endif %}</p>
 </section>
 
-<div id="summary"></div>  {# Task 11 fills this when vm.summary is set #}
+<nav aria-label="On this page">
+  <ul class="plain jump">
+    {% if vm.summary %}<li><a href="#summary">Summary</a></li>{% endif %}
+    <li><a href="#followups">Follow-ups</a></li>
+    <li><a href="#growth">Growth</a></li>
+    {% if vm.has_data %}
+    <li><a href="#brady">Bradycardia</a></li>
+    <li><a href="#feeds">Feeds</a></li>
+    <li><a href="#tests">Test results</a></li>
+    {% endif %}
+    <li><a href="#notes">Notes</a></li>
+  </ul>
+</nav>
+
+{% include "_summary.html" %}
 
 {% include "_followups.html" %}
 
 <section id="growth" class="panel" aria-labelledby="h-growth">
   <h2 id="h-growth">Growth</h2>
+  {% if g.latest_text == "not stated" %}
+  <p class="weight-value is-empty">Weight: not stated</p>
+  {% else %}
   <p class="weight-value">{{ g.latest_text }}{% if g.tags.weight %} <span class="tag">{{ g.tags.weight }}</span>{% endif %}</p>
-  <p class="muted">{{ g.change_text }}</p>
-  <p>{{ g.length_head_text }}{% if g.tags.length_head %} <span class="tag">{{ g.tags.length_head }}</span>{% endif %}</p>
+  {% endif %}
+  {% if g.change_text != "not stated" %}<p class="muted">{{ g.change_text }}</p>{% endif %}
+  {% if g.length_head_text != "not stated" %}<p>{{ g.length_head_text }}{% if g.tags.length_head %} <span class="tag">{{ g.tags.length_head }}</span>{% endif %}</p>{% endif %}
+  {% if no_charts %}
+  <p class="muted">No measurements yet</p>
+  {% else %}
   <div class="charts">
     {% for title, pts, unit in (("Weight", g.weight, "g"), ("Length", g.length, "cm"), ("Head circumference", g.head, "cm")) %}
     <figure class="chart">
       <figcaption>{{ title }} ({{ unit }})</figcaption>
       {{ line_chart(pts, unit=unit)|safe }}
-      <p class="muted">{% if pts %}Latest {{ "%g"|format(pts[-1][1]) }} {{ unit }} on {{ pts[-1][0].isoformat() }}{% else %}not stated{% endif %}</p>
+      <p class="muted">{% if pts %}Latest {{ fmt_num(pts[-1][1]) }} {{ unit }} on {{ pts[-1][0].isoformat() }}{% else %}not stated{% endif %}</p>
+      {% if pts %}{% set lo = pts|map(attribute=1)|min %}{% if lo != (pts|map(attribute=1)|max) %}<p class="muted">Scale starts at {{ fmt_num(lo) }} {{ unit }}, not 0</p>{% endif %}{% endif %}
     </figure>
     {% endfor %}
   </div>
+  {% endif %}
+</section>
+
+{% if vm.has_data %}
+<section id="brady" class="panel" aria-labelledby="h-brady">
+  <h2 id="h-brady">Bradycardia tracker <span class="tag">{{ brady_source }}</span></h2>
+  {% if vm.brady.has_data %}
+  <p>{{ vm.brady.text }}</p>
+  <p class="muted">{{ vm.brady.total_text }}</p>
+  <div class="strip">{{ day_marks(vm.brady.marks)|safe }}</div>
+  <p class="muted legend">{{ brady_legend }}</p>
+  {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
 
 <section id="feeds" class="panel" aria-labelledby="h-feeds">
   <h2 id="h-feeds">Feeds{% if fd.tag %} <span class="tag">{{ fd.tag }}</span>{% endif %}</h2>
+  {% if fd.tag %}
   <dl class="facts">
     <dt>Order</dt><dd>{{ fd.order_text }}</dd>
     <dt>Latest feed</dt><dd>{{ fd.latest_feed_text }}</dd>
-    <dt>IDFS</dt><dd>{{ fd.idfs_text }}</dd>
+    <dt>IDFS</dt><dd>{{ fd.idfs_text }}{% if fd.idfs_present %}{% include "_idfs_explain.html" %}{% endif %}</dd>
     <dt>Intake</dt><dd>{{ fd.intake_text }}
-      {% if fd.intake_series %}<div class="strip">{{ intake_strip(fd.intake_series)|safe }}</div>{% endif %}
+      {% if fd.intake_marks %}<div class="strip">{{ intake_strip(fd.intake_marks)|safe }}</div>
+      <p class="muted legend">{{ fd.intake_caption }}</p>{% endif %}
     </dd>
   </dl>
+  {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
 
 <section id="tests" class="panel" aria-labelledby="h-tests">
@@ -48,37 +94,40 @@
   <ul class="plain">
     {% for lab in vm.labs %}
     <li class="lab">
-      <strong>{{ lab.name }}</strong>: {{ lab.value_text }}
-      {% if lab.flagged %}<span class="tag flag">{{ lab.flag_text }}</span>{% endif %}
-      {% if lab.is_new %}<span class="tag new">New result</span>{% endif %}
-      <span class="muted">{{ lab.at_local }}</span>
-      {% if lab.trend|length > 1 %}<span class="spark">{{ sparkline(lab.trend)|safe }}</span>{% endif %}
+      <p class="lab-main"><strong>{{ lab.name }}</strong>: {{ lab.value_text }}</p>
+      {% if lab.flagged or lab.is_new %}<p class="lab-tags">
+        {% if lab.flagged %}<span class="tag flag">{{ lab.flag_text }}</span>{% endif %}
+        {% if lab.is_new %}<span class="tag new">new result</span>{% endif %}</p>{% endif %}
+      <p class="muted lab-when">{{ lab.when_text }}</p>
+      {% if lab.range_text %}<p class="muted lab-range">{{ lab.range_text }}</p>{% endif %}
+      {% if lab.trend|length > 1 %}<div class="lab-spark">{{ sparkline(lab.trend)|safe }}<p class="muted">{{ lab.trend_caption }}</p></div>{% endif %}
     </li>
     {% endfor %}
   </ul>
-  {% else %}<p class="muted">not stated</p>{% endif %}
+  {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
-
-<section id="brady" class="panel" aria-labelledby="h-brady">
-  <h2 id="h-brady">Bradycardia tracker <span class="tag">{{ brady_source }}</span></h2>
-  <p>{{ vm.brady.text }}</p>
-  <p class="muted">{{ vm.brady.total_text }}</p>
-  <div class="strip">{{ bar_strip(vm.brady.strip)|safe }}</div>
+{% else %}
+<section id="nodata" class="panel is-empty" aria-label="Bradycardia, feeds and test results">
+  <p class="muted">Nothing stated in the notes yet</p>
 </section>
+{% endif %}
 
 <section id="notes" class="panel" aria-labelledby="h-notes">
   <h2 id="h-notes">Care team notes</h2>
   {% if vm.notes %}
   <ul class="plain">
-    {% for n in vm.notes %}
-    <li id="note-{{ n.doc_id }}" class="note-item">
-      <p><strong>{{ n.type_label }}</strong> <span class="muted">{{ n.role_label }} &middot; {{ n.written_local }}</span>
-        {% if n.version_count > 1 %}<span class="tag">updated, {{ n.version_count }} versions</span>{% endif %}</p>
-      <p>{{ n.preview }}</p>
-      <p><a href="/patient/{{ key }}/note/{{ n.doc_id }}">Read full note</a></p>
-    </li>
-    {% endfor %}
+    {% for n in vm.notes[:vm.notes_shown] %}{{ note_item(n) }}{% endfor %}
   </ul>
+  {% if vm.notes|length > vm.notes_shown %}
+  <details class="explain older-notes" id="older-notes">
+    <summary>Show older notes ({{ vm.notes|length - vm.notes_shown }})</summary>
+    <ul class="plain">
+      {% for n in vm.notes[vm.notes_shown:] %}{{ note_item(n) }}{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
   {% else %}<p class="muted">No notes yet.</p>{% endif %}
 </section>
+<p class="to-top"><a href="#main">Back to top</a></p>
+<script src="/static/app.js" defer></script>
 {% endblock %}

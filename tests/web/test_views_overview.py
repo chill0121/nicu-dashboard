@@ -89,7 +89,7 @@ def test_weight_with_signed_change_and_trend(shared):
         "no change"
     )
     assert 1 < len(c.trend) <= 7
-    assert c.tags["weight_text"] in ("from note", "measured")
+    assert c.tags["weight_text"] in ("from note", "")  # flowsheet values carry no tag (6b)
 
 
 def test_fmt_weight_and_rel_day():
@@ -184,7 +184,9 @@ def test_visits_most_recent_first_and_relative(tmp_path):
         )
     conn.commit()
     c = card(build_overview(conn, cfg, NOW), "twin_a")
-    assert [r for _, r in c.visits] == ["today", "today", "yesterday", "3 days ago"]
+    assert [r.split(" · ")[0] for _, r in c.visits] == [
+        "today", "today", "yesterday", "3 days ago"]  # 6b: relative and absolute together
+    assert all(" · " in r for _, r in c.visits)
     assert c.visits[0][0].lower() == "nurse"
     assert c.visits[2][0].lower() == "music therapy"
     assert card(build_overview(conn, cfg, NOW), "twin_b").visits == []
@@ -241,7 +243,7 @@ def test_resp_results_and_notable(tmp_path):
     conn.commit()
     c = card(build_overview(conn, cfg, NOW), "twin_a")
     assert "high flow" in c.resp_text.lower()
-    assert c.new_results_text.startswith("1 ")
+    assert c.new_results_text == "none new since the last update"  # Task 7b definition
     assert "Transfusion" in c.notable_text and "yesterday" in c.notable_text
     assert "secret quote" not in c.notable_text
     b = card(build_overview(conn, cfg, NOW), "twin_b")
@@ -257,7 +259,7 @@ def test_run_status_texts(tmp_path):
     runs.finish_run(conn, rid, ok_start + timedelta(minutes=2))
     vm = build_overview(conn, cfg, NOW)
     assert vm.last_run_ok is True
-    assert vm.last_success_text and vm.updated_at_text == vm.last_success_text
+    assert vm.last_success_text and vm.updated_at_text.startswith("4 h ago · ")  # 6b
     rid2 = runs.start_run(conn, "web", NOW - timedelta(hours=1))
     runs.record_patient_result(
         conn, rid2, "twin_a", runs.PatientResult("error", error="x")
@@ -268,6 +270,7 @@ def test_run_status_texts(tmp_path):
     assert rid3 and vm2.last_run_ok is False
     assert vm2.last_success_text == vm.last_success_text
     assert vm2.updated_at_text == vm.updated_at_text
+    assert vm.run_state == "ok" and vm2.run_state == "failed"
 
 
 def test_followup_count_matches_visible_and_excludes_reviewed(loaded):

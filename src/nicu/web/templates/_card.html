@@ -1,5 +1,13 @@
 {% macro tag(name) -%}
-{%- if card.tags.get(name) %} <span class="tag">{{ card.tags[name] }}</span>{% endif -%}
+{%- if card.tags.get(name) %} {% if card.links.get(name) -%}
+<a class="tag" href="/patient/{{ card.key }}#note-{{ card.links[name] }}">{{ card.tags[name] }}</a>
+{%- else -%}<span class="tag">{{ card.tags[name] }}</span>{%- endif %}{% endif -%}
+{%- endmacro %}
+{#- The last three words (the time) stay together with the tag. -#}
+{% macro val(text, name) -%}
+{%- set w = text.split(' ') -%}
+{%- if w|length > 3 %}{{ w[:-3]|join(' ') }} <span class="nowrap">{{ w[-3:]|join(' ') }}{{ tag(name) }}</span>
+{%- else %}<span class="nowrap">{{ text }}{{ tag(name) }}</span>{% endif -%}
 {%- endmacro %}
 <article class="card" aria-labelledby="h-{{ card.key }}">
   <header class="card-head">
@@ -9,19 +17,31 @@
   </header>
 
   <div class="weight">
-    <p class="weight-value">{{ card.weight_text }}{{ tag("weight_text") }}</p>
-    <p class="muted">{{ card.weight_change_text }}{{ tag("weight_change_text") }}</p>
-    {% if card.trend %}<div class="spark">{{ sparkline(card.trend)|safe }}</div>{% endif %}
-    <p>{{ card.length_head_text }}{{ tag("length_head_text") }}</p>
+    {% if card.nothing_stated %}
+    <p class="weight-value is-empty">Nothing stated in the notes yet</p>
+    {% elif card.weight_text == "not stated" %}
+    <p class="weight-value is-empty">{{ card.weight_text }}</p>
+    {% else %}
+    <p class="weight-value">{{ val(card.weight_text, "weight_text") }}</p>
+    {% endif %}
+    {% if card.weight_change_text != "not stated" %}<p class="muted">{{ val(card.weight_change_text, "weight_change_text") }}</p>{% endif %}
+    {% if card.trend %}<div class="spark">{{ sparkline(card.trend)|safe }}<p class="muted spark-caption">7 days</p></div>{% endif %}
+    {% if card.length_head_text != "not stated" %}<p>{{ val(card.length_head_text, "length_head_text") }}</p>{% endif %}
   </div>
 
   <dl class="facts">
+    {% if not card.nothing_stated %}
     <dt>Feeding</dt>
-    <dd>{{ card.feeding_text }}{{ tag("feeding_text") }}</dd>
+    <dd>{{ card.feeding_text }}{{ tag("feeding_text") }}
+      {% if card.idfs_present %}{% include "_idfs_explain.html" %}{% endif %}</dd>
+    {% endif %}
 
     <dt>Bradycardia tracker</dt>
-    <dd>{{ card.brady_text }} <span class="tag">{{ brady_source }}</span>
-      <div class="strip">{{ bar_strip(card.brady_strip)|safe }}</div>
+    <dd>{{ val(card.brady_text, "brady_text") }}
+      {% if card.brady_has_data %}
+      <div class="strip">{{ day_marks(card.brady_marks)|safe }}</div>
+      <p class="muted legend">{{ brady_legend }}</p>
+      {% endif %}
     </dd>
 
     <dt>Respiratory support</dt>
@@ -29,14 +49,21 @@
 
     <dt>Who visited</dt>
     <dd>{% if card.visits %}
-      <ul class="plain">{% for who, when in card.visits %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+      <ul class="plain">{% for who, when in card.visits[:3] %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+      {% if card.visits|length > 3 %}
+      <details class="explain"><summary>Show all {{ card.visits|length }}</summary>
+        <ul class="plain">{% for who, when in card.visits[3:] %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
       {% else %}not stated{% endif %}</dd>
 
     <dt>New results</dt>
     <dd>{{ card.new_results_text }}</dd>
 
+    {% if not card.nothing_stated %}
     <dt>Latest notable event</dt>
-    <dd>{{ card.notable_text }}{{ tag("notable_text") }}</dd>
+    <dd>{{ val(card.notable_text, "notable_text") }}</dd>
+    {% endif %}
   </dl>
 
   <section class="followups" aria-label="Open follow-ups for {{ card.label }}">
@@ -47,8 +74,11 @@
       <li class="followup"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></li>
       {% endfor %}
     </ul>
-    {% else %}
+    {% elif card.has_data %}
     <p class="muted">Nothing flagged. The care team is the authority.</p>
+    {% else %}
+    <p class="muted">Nothing has been read from the notes yet.</p>
+    <p class="muted">No follow-up items read yet.</p>
     {% endif %}
   </section>
 </article>
