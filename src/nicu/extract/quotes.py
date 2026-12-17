@@ -12,6 +12,31 @@ must appear in its own quote as whole tokens followed by the right unit and insi
 plausible ranges; bradycardia counts must agree with the quote. Free-text fields shown
 on the dashboard must appear as whole tokens inside the item's own quote.
 
+facts-v2 rules (task 14a):
+- Weights are judged on their metric number only: a parenthetical lb/oz conversion next
+  to a g or kg number is fine; lb/oz without a metric number is not. A weight whose
+  number follows "change", "gained", "loss", "lost" (3 words before it) is a change.
+- A feed or order route other than not_stated needs a route word in its quote (gavage,
+  NG, OG, tube, breast, bottle, ...); otherwise it becomes not_stated ("pump" is none).
+- IDFS scores: the quote names IDFS, readiness or quality; readiness 1-5, quality 1-4,
+  each number in the quote (after its word when the word is there).
+- Feeding order: every number stated with its unit (cal, mL, min, mL/kg/day, q<N>h or
+  every N hours); a unit-less per-feed volume only in the exact order-line pattern
+  "; <N>; Infuse Over (min): <M>".
+- Intake: the quote says "total"; numbers in the quote; for "A(B)" cell pairs the total
+  and mL/kg must be one pair.
+- Brady: brady_status none_reported needs brady_none_quote verbatim in the note with a
+  negation phrase, else it becomes not_mentioned. count_stated False means count None.
+  event_date_text and time_text are grounded in the quote. A period_text recognized as
+  longer than 24 hours drops the row; one that is not a time span is nulled.
+
+Drop reasons (guard_details): every dropped item gets exactly one reason from REASONS,
+counted per field family (FAMILIES). Every nulled field counts in its family (as
+"ungrounded_text", or "period_not_time_span" for a period that is not a time span) and
+in ungrounded_by_field. A none_reported status that fails is counted as
+"status_unverified" (family brady, drop key brady_status). Reasons are diagnostics only:
+they are computed on the same checks, in the same order, as acceptance.
+
 Privacy: nothing here logs, prints or raises note or quote text; counts are keyed by
 fixed names only.
 """
@@ -22,16 +47,38 @@ import math
 import re
 import unicodedata
 from bisect import bisect_right
+from dataclasses import dataclass, field
 
+from nicu.derive.brady import period_is_short
 from nicu.extract.schema import NoteFacts
 
 MIN_QUOTE_ALNUM = 8
 MIN_QUOTE_WORDS = 2
-LIST_FIELDS = ("feeds", "brady_events", "measurements", "events")
+LIST_FIELDS = ("feeds", "brady_events", "measurements", "events", "idfs", "intakes")
+SINGLE_FIELDS = ("respiratory_support", "feeding_order")
+STATUS = "brady_status"  # drop key: a none_reported status that could not be verified
 # Displayed free-text fields that must appear inside their item's own quote.
-GROUNDED_TEXT = {"feeds": ("idfs_text",), "brady_events": ("time_text", "period_text")}
+GROUNDED_TEXT = {"brady_events": ("time_text", "event_date_text", "period_text")}
 UNGROUNDED = "ungrounded_fields"
 DUPLICATES = "duplicates"
+# Drop reasons: fixed vocabulary, per field family. period_out_of_scope: the guard drops
+# rows whose period is recognized as longer than 24 hours; the derived report adds the
+# kept brady rows that the tracker still excludes for their period.
+FAMILIES = ("measurements", "feeds", "brady", "events", "resp", "idfs", "feeding_order",
+            "intakes")  # fmt: skip
+FAMILY_OF = {"measurements": "measurements", "feeds": "feeds", "brady_events": "brady",
+             "events": "events", "respiratory_support": "resp", "idfs": "idfs",
+             "feeding_order": "feeding_order", "intakes": "intakes", STATUS: "brady"}
+REASONS = (
+    "quote_not_in_note", "quote_too_short", "number_not_in_quote", "unit_missing",
+    "unit_mismatch", "out_of_range", "lb_oz_unsupported", "negated", "count_mismatch",
+    "period_out_of_scope", "ungrounded_text", "weight_change", "label_missing",
+    "pair_mismatch", "status_unverified", "period_not_time_span", "ungrounded_qualifier",
+    "date_not_captured", "row_span",
+)  # fmt: skip
+# Reasons that null a field on a kept item (not item drops).
+NULLING_REASONS = ("ungrounded_text", "period_not_time_span")
+UNGROUNDED_FIELDS = ("time_text", "event_date_text", "period_text", "route", "count")
 MAX_BRADY_COUNT = 50
 RANGES = {
     "weight_g": (300.0, 8000.0),
@@ -39,6 +86,15 @@ RANGES = {
     "head_cm": (18.0, 45.0),
     "volume_ml": (0.5, 300.0),
     "duration_min": (1.0, 120.0),
+    "readiness": (1.0, 5.0),
+    "quality": (1.0, 4.0),
+    "cal_per_oz": (19.0, 30.0),
+    "volume_ml_per_feed": (1.0, 300.0),
+    "order_duration_min": (1.0, 240.0),
+    "ml_per_kg_day": (20.0, 250.0),
+    "interval_hours": (1.0, 12.0),
+    "total_ml_24h": (5.0, 1500.0),
+    "ml_per_kg_24h": (5.0, 300.0),
 }
 
 _POISON = "�"
@@ -62,12 +118,23 @@ _UNITS = {
     "min": re.compile(r"\s*(?:min|mins|minute|minutes)(?![a-z])"),
     "cm": re.compile(r"\s*(?:cm|cms)(?![a-z])"),
 }
+# Any unit-like word right after a number (diagnosis only: "stated with another unit").
+_ANY_UNIT = re.compile(
+    r"\s*(?:g|gm|gms|gram|grams|kg|kgs|kilogram|kilograms|ml|mls|cc|l|dl|min|mins|minute|"
+    r"minutes|cm|cms|mm|m|h|hr|hrs|hour|hours|s|sec|secs|%|lb|lbs|oz|cal|cals|kcal|kcals)"
+    r"(?![a-z])"
+)
 _IMPERIAL = re.compile(r"(?<![a-z])(?:lb|lbs|oz|ounce|ounces|pound|pounds)(?![a-z])")
-_EVENT_NOUN = r"(?:brady\w*|apnea\w*|apnoea\w*|events?|episodes?|spells?|abds?|desat\w*)"
+_SLASHED = r"a/b/d'?s?|a/b'?s?|b/d'?s?|abd'?s?"  # A/B/D, A/B, B/D, ABD (+ 's)
+_EVENT_NOUN = (r"(?:brady\w*|apnea\w*|apnoea\w*|apneic|events?|episodes?|spells?|"
+               + _SLASHED + r"|desat\w*)")
 _NEGATION = re.compile(
-    r"\bno\s+(?:\w+\s+)?(?:brady\w*|apnea\w*|apnoea\w*|events?|episodes?|spells?|abds?)\b"
+    r"\bno\s+(?:\w+\s+)?" + _EVENT_NOUN + r"(?![a-z])"
     r"|\bnone\b|\bden(?:y|ies|ied)\b"
 )
+# brady_status none_reported: the none quote must hold one of these phrases.
+_NONE_PHRASE = re.compile(r"\bno\s+(?:\w+\s+)?" + _EVENT_NOUN + r"(?![a-z])|\bnone\b")
+_EVENT_FAMILY = re.compile(r"(?<![a-z])" + _EVENT_NOUN + r"(?![a-z])")
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
           "eight": 8, "nine": 9, "ten": 10}
 _NUM = r"(\d+|" + "|".join(_WORDS) + r")"
@@ -77,7 +144,76 @@ _COUNT_PATTERNS = (
     re.compile(r"(?<![\w.,:/])[x×]\s*(\d+)(?![\w.,:/])"),
     re.compile(r"(?<![\w.,:/])(\d+)\s*[x×](?![a-z0-9])"),
 )
-_IDFS_WORDS = re.compile(r"\b(?:idfs|readiness|quality)\b")
+_ALPHA_WORD = re.compile(r"[a-z]+")
+# A weight whose clause says one of these before the number is not today's weight.
+_CHANGE_WORDS = frozenset({
+    "change", "changed", "changes", "gain", "gained", "gains", "loss", "lost", "losses",
+    "birth", "bw", "dosing", "up", "down", "increase", "increased", "decrease", "decreased",
+    "previous", "previously", "prior",
+})  # fmt: skip
+_PREVIOUS_WORDS = frozenset({"previously", "previous", "prior", "was", "from"})
+# Clause boundaries inside a normalized quote: ; and , or . that are not inside a number.
+_CLAUSE = re.compile(r";|(?<!\d),|,(?!\d)|(?<!\d)\.|\.(?!\d)| - ")
+# Clauses for brady negations also split on ":" (a label and its value).
+_STATUS_CLAUSE = re.compile(r"[;:]|(?<!\d)\.|\.(?!\d)| - ")
+_SENTENCE = re.compile(r";|(?<!\d)\.|\.(?!\d)")
+_BRADY_FAMILY = (r"(?<![a-z])(?:brady\w*|a/b/d'?s?|a/b'?s?|b/d'?s?|abd'?s?|apnea\w*|apnoea\w*|"
+                 r"apneic|desat\w*|spells?)(?![a-z])")
+_FAMILY_RX = re.compile(_BRADY_FAMILY)
+_FAMILY_NEGATION = re.compile(r"\bno\s+(?:\w+\s+)?" + _BRADY_FAMILY)
+_FAMILY_NONE = re.compile(_BRADY_FAMILY + r"[^.;:]*:\s*none\b")
+_BARE_NONE = re.compile(r"\bno\s+(?:\w+\s+)?(?:events?|episodes?)\b")
+_STATUS_WORDS = re.compile(r"room air|\bra\b|\bvss\b|\bstable\b|\bresp\w*|\bo2\b|" + _BRADY_FAMILY)
+_NOT_BRADY = re.compile(r"\b(?:emesis|concerns?|family|parents?|mom|mob|crying|pain|falls?|"
+                        r"medications?|meds|prematurity|caffeine)\b")
+# A calendar date in a brady quote ("12/13", "12-13", "12/13/26", "Dec 13"); hyphen ranges
+# before an event noun ("1-2 B/D's") are counts, not dates.
+_DATE = re.compile(
+    r"(?<![\w/:.])\d{1,2}/\d{1,2}(?:/\d{2,4})?(?![\w/:])"
+    r"|(?<![\w/:.-])\d{1,2}-\d{1,2}(?:-\d{2,4})?(?![\w/:-])(?!\s*(?:x\b|times\b|"
+    + _EVENT_NOUN[3:-1] + r"))"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b"
+)
+_SINCE = re.compile(r"\bsince\b(?!\s+(?:midnight|last\s+(?:night|evening)|this\s+morning))")
+_IDFS_WORDS = re.compile(r"\bidfs\b")
+_IDFS_SCORE = re.compile(
+    r"\bidfs\s*(readiness|quality)\s*(?:score\s*)?[:=-]?\s*(\d)(?![\d/]|[.,]\d)(?!\s*-\s*\d)"
+)
+_INTAKE_LABEL = r"24\s*-?\s*(?:hours?|hrs?|h)\s*total"
+_INTAKE_PAIR = re.compile(
+    _INTAKE_LABEL + r"\s*(?:\|\s*|:\s*)?(\d+(?:\.\d+)?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)"
+)
+_INTAKE_LABEL_RX = re.compile(_INTAKE_LABEL)
+_INTAKE_ROW_LABEL = re.compile(r"(?<![a-z])(?:ng|gt|po|intake)(?![a-z])|ml/kg")
+_CELL_PAIR = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)\s*$")
+SHIFT_SUM_TOLERANCE_ML = 1.0
+_ROUTE_WORDS = {
+    "tube": re.compile(r"(?<![a-z])(?:gavage|ng|og|ngt|ogt|nj|tube|tubes|nasogastric|"
+                       r"orogastric|g-tube|gt|gastrostomy)(?![a-z])"),
+    "breast": re.compile(r"(?<![a-z])breast\w*"),
+    "bottle": re.compile(r"(?<![a-z])bottle\w*"),
+}
+_CAL = re.compile(r"\s*-?\s*(?:k?cals?|calories?)(?![a-z])(?!\s*(?:/|per\b)\s*kg)")
+_ML_PER_KG = re.compile(r"\s*(?:ml|mls|cc)\s*(?:/|per\b)\s*kg(?![a-z])")
+_ORDER_LINE = re.compile(
+    r";\s*(\d+(?:\.\d+)?)\s*;\s*infuse over \(min\):\s*(\d+(?:\.\d+)?)(?![\d.,:/])"
+)
+_INTERVAL = re.compile(
+    r"(?<![a-z])q\s*(\d+(?:\.\d+)?)(?:\s*(?:hours|hour|hrs|hr|h))?(?![a-z0-9.,:/])"
+    r"|\bevery\s+(\d+(?:\.\d+)?)\s*(?:hours|hour|hrs|hr|h)(?![a-z])"
+)
+_PAIR = re.compile(r"(?<![\d.,:/])(\d+(?:\.\d+)?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)")
+_TOTAL = re.compile(r"\btotal\b")
+# period_text: recognized as longer than 24 hours, or as a time span at all.
+_LONG_PERIOD = re.compile(
+    r"\b(?:weeks?|wks?|months?|admission|birth|monday|tuesday|wednesday|thursday|friday|"
+    r"saturday|sunday)\b|\bdays\b|\bsince\s+\d"
+)
+_PERIOD_NUMBER = re.compile(r"(\d+)\s*(hours?|hrs?|h|days?)\b")
+_TIME_SPAN = re.compile(
+    r"\b(?:hours?|hrs?|h|nights?|overnight|shifts?|today|tonight|yesterday|morning|"
+    r"afternoon|evening|midnight|noon|days?|am|pm)\b|\d+\s*h\b"
+)
 
 
 def normalize(text: str) -> str:
@@ -100,10 +236,11 @@ def _model_text(text: str) -> str:
 class _Text:
     """A normalized text with the spans of its number tokens."""
 
-    __slots__ = ("ends", "norm", "starts")
+    __slots__ = ("ends", "lines", "norm", "starts")
 
     def __init__(self, norm: str):
         self.norm = norm
+        self.lines = None  # the note's lines (as _Text), set for the note side only
         spans = [m.span() for m in _TOKEN.finditer(norm)]
         self.starts = [s for s, _ in spans]
         self.ends = [e for _, e in spans]
@@ -129,18 +266,33 @@ def _contains(needle: str, hay: _Text) -> bool:
     return False
 
 
+def _quote_or_reason(quote: object) -> tuple[str | None, str | None]:
+    """(normalized quote, None), or (None, reason) when it is unusable."""
+    if not isinstance(quote, str):
+        return None, "quote_too_short"
+    q = _model_text(quote).rstrip(_EDGE_PUNCT).rstrip()
+    if _POISON in q:  # fractions/superscripts never verify against the note
+        return None, "quote_not_in_note"
+    if sum(c.isalnum() for c in q) < MIN_QUOTE_ALNUM:
+        return None, "quote_too_short"
+    if sum(any(c.isalnum() for c in w) for w in q.split()) < MIN_QUOTE_WORDS:
+        return None, "quote_too_short"
+    return q, None
+
+
 def _clean_quote(quote: object) -> str | None:
     """The normalized quote, or None when it is unusable (too short, poisoned, not text)."""
-    if not isinstance(quote, str):
-        return None
-    q = _model_text(quote).rstrip(_EDGE_PUNCT).rstrip()
-    if _POISON in q:
-        return None
-    if sum(c.isalnum() for c in q) < MIN_QUOTE_ALNUM:
-        return None
-    if sum(any(c.isalnum() for c in w) for w in q.split()) < MIN_QUOTE_WORDS:
-        return None
-    return q
+    return _quote_or_reason(quote)[0]
+
+
+def _quote_check(quote: object, note: "_Text") -> tuple[str | None, str | None]:
+    """(normalized quote, None) when it is usable and in the note, else (None, reason)."""
+    q, reason = _quote_or_reason(quote)
+    if q is None:
+        return None, reason
+    if not _contains(q, note):
+        return None, "quote_not_in_note"
+    return q, None
 
 
 def _verify_text(quote: object, note: _Text) -> bool:
@@ -164,13 +316,18 @@ def _parse_token(token: str) -> float | None:
     return None
 
 
-def _numbers_with_unit(quote_n: str, unit: str) -> list[float]:
+def _numbers_with_unit_at(quote_n: str, unit: str) -> list[tuple[float, int]]:
+    """(value, start offset) of every number token followed directly by `unit`."""
     found = []
     for m in _TOKEN.finditer(quote_n):
         value = _parse_token(m.group())
         if value is not None and _UNITS[unit].match(quote_n, m.end()):
-            found.append(value)
+            found.append((value, m.start()))
     return found
+
+
+def _numbers_with_unit(quote_n: str, unit: str) -> list[float]:
+    return [value for value, _ in _numbers_with_unit_at(quote_n, unit)]
 
 
 def _in_range(name: str, value: float) -> bool:
@@ -182,52 +339,268 @@ def _same(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
-def _stated(value: float | None, quote_n: str, name: str, unit: str) -> bool:
+def _number_reason(quote_n: str, value: float, kilo: bool = False) -> str:
+    """Why a stated value was not found with its unit (diagnosis only, never acceptance):
+    number_not_in_quote, unit_mismatch (another unit or a rate follows) or unit_missing.
+    With kilo, a token equal to value / 1000 followed by a unit-like word also counts."""
+    found = mismatch = False
+    for m in _TOKEN.finditer(quote_n):
+        n = _parse_token(m.group())
+        if n is None:
+            continue
+        unit_follows = _ANY_UNIT.match(quote_n, m.end()) is not None
+        if _same(n, value):
+            found = True
+            mismatch = mismatch or unit_follows
+        elif kilo and unit_follows and _same(n * 1000, value):
+            found = mismatch = True
+    if not found:
+        return "number_not_in_quote"
+    return "unit_mismatch" if mismatch else "unit_missing"
+
+
+def _stated_reason(value: float | None, quote_n: str, name: str, unit: str) -> str | None:
     if value is None:
-        return True
-    return _in_range(name, value) and any(_same(n, value) for n in _numbers_with_unit(quote_n, unit))
+        return None
+    if not _in_range(name, value):
+        return "out_of_range"
+    if any(_same(n, value) for n in _numbers_with_unit(quote_n, unit)):
+        return None
+    return _number_reason(quote_n, value)
 
 
-def _weight_ok(value: float, quote_n: str) -> bool:
+def _clause_prefix(quote_n: str, start: int) -> str:
+    """The text of the clause before `start` (clauses end at ; and , or . outside numbers)."""
+    cut = max((m.end() for m in _CLAUSE.finditer(quote_n, 0, start)), default=0)
+    return quote_n[cut:start]
+
+
+def _preceded_by(quote_n: str, start: int, words: frozenset) -> bool:
+    return bool(set(_ALPHA_WORD.findall(_clause_prefix(quote_n, start))) & words)
+
+
+def _is_change(quote_n: str, start: int) -> bool:
+    """True when the number's clause says, before it, that it is a change, a birth or
+    dosing weight or an earlier value: not today's weight."""
+    return _preceded_by(quote_n, start, _CHANGE_WORDS)
+
+
+def _weight_reason(value: float, quote_n: str) -> str | None:
+    """A weight is judged on its metric number only: a parenthetical lb/oz conversion next
+    to a g or kg number is fine, a quote with lb/oz and no metric number is not."""
+    grams = _numbers_with_unit_at(quote_n, "g")
+    kilos = [(n * 1000, start) for n, start in _numbers_with_unit_at(quote_n, "kg")]
+    if _IMPERIAL.search(quote_n) and not (grams or kilos):
+        return "lb_oz_unsupported"
     if not _in_range("weight_g", value):
-        return False
-    grams = _numbers_with_unit(quote_n, "g")
-    kilos = _numbers_with_unit(quote_n, "kg")
-    return any(_same(n, value) for n in grams) or any(_same(n * 1000, value) for n in kilos)
+        return "out_of_range"
+    hits = [start for n, start in grams + kilos if _same(n, value)]
+    if not hits:
+        return _number_reason(quote_n, value, kilo=True)
+    if all(_is_change(quote_n, start) for start in hits):
+        return "weight_change"
+    return None
 
 
-def _brady_ok(count: int, quote_n: str) -> bool:
-    if not 0 < count <= MAX_BRADY_COUNT or _NEGATION.search(quote_n):
-        return False
+def _brady_reason(item, quote_n: str) -> str | None:
+    count = item.count
+    if not item.count_stated:
+        if count is not None:
+            return "count_mismatch"
+        return "negated" if _NEGATION.search(quote_n) else None
+    if count is None:
+        return "count_mismatch"
+    if not 0 < count <= MAX_BRADY_COUNT:
+        return "out_of_range"
+    if _NEGATION.search(quote_n):
+        return "negated"
+    stated = _stated_counts(quote_n)
+    return None if not stated or count in stated else "count_mismatch"
+
+
+def _clause_has_family(quote_n: str, pos: int) -> bool:
+    starts = [0, *(m.end() for m in _CLAUSE.finditer(quote_n))]
+    cut = max(c for c in starts if c <= pos)
+    end = next((m.start() for m in _CLAUSE.finditer(quote_n, pos)), len(quote_n))
+    return bool(_EVENT_FAMILY.search(quote_n[cut:end]))
+
+
+def _stated_counts(quote_n: str) -> set[int]:
+    """Counts the quote states for events: a number (digits or one..ten) before an event
+    noun, "noun x N" / "noun: N", or a bare "x N" / "N x" in a clause with an event noun."""
     stated = set()
-    for pattern in _COUNT_PATTERNS:
+    for i, pattern in enumerate(_COUNT_PATTERNS):
         for m in pattern.finditer(quote_n):
+            if i >= 2 and not _clause_has_family(quote_n, m.start()):
+                continue  # a dose or feed multiplier, not an event count
             word = m.group(1)
             stated.add(_WORDS[word] if word in _WORDS else int(word))
-    return not stated or count in stated
+    return stated
+
+
+def _tokens(quote_n: str) -> list[tuple[float, int, int]]:
+    """(value, start, end) of every parseable number token."""
+    out = []
+    for m in _TOKEN.finditer(quote_n):
+        value = _parse_token(m.group())
+        if value is not None:
+            out.append((value, m.start(), m.end()))
+    return out
+
+
+def _token_reason(value: float | None, quote_n: str, name: str) -> str | None:
+    """Range, then the value must be a whole number token of the quote."""
+    if value is None:
+        return None
+    if not _in_range(name, value):
+        return "out_of_range"
+    return None if any(_same(n, value) for n, _, _ in _tokens(quote_n)) else "number_not_in_quote"
+
+
+def _score_reason(value: float | None, name: str, scores: dict[str, set[int]]) -> str | None:
+    """An IDFS score: in range, and the digit right after its own "IDFS <name>" label."""
+    if value is None:
+        return None
+    if not _in_range(name, value):
+        return "out_of_range"
+    return None if any(_same(n, value) for n in scores[name]) else "number_not_in_quote"
+
+
+def _idfs_reason(item, quote_n: str) -> str | None:
+    if not _IDFS_WORDS.search(quote_n):
+        return "label_missing"
+    if item.readiness is None and item.quality is None:
+        return "number_not_in_quote"
+    scores: dict[str, set[int]] = {"readiness": set(), "quality": set()}
+    for m in _IDFS_SCORE.finditer(quote_n):
+        scores[m.group(1)].add(int(m.group(2)))
+    return _score_reason(item.readiness, "readiness", scores) or _score_reason(
+        item.quality, "quality", scores
+    )
+
+
+def _pattern_reason(value: float | None, quote_n: str, name: str, found: list[float]) -> str | None:
+    """Range, then the value must be one of `found` (numbers with their unit or pattern)."""
+    if value is None:
+        return None
+    if not _in_range(name, value):
+        return "out_of_range"
+    if any(_same(n, value) for n in found):
+        return None
+    return _number_reason(quote_n, value)
+
+
+def _followed_by(quote_n: str, unit: re.Pattern) -> list[float]:
+    return [n for n, _, end in _tokens(quote_n) if unit.match(quote_n, end)]
+
+
+def _calories(quote_n: str) -> list[float]:
+    """Calorie numbers, except earlier ones ("previously/prior/was/from 24 cal")."""
+    return [n for n, start, end in _tokens(quote_n)
+            if _CAL.match(quote_n, end) and not _preceded_by(quote_n, start, _PREVIOUS_WORDS)]
+
+
+def _order_reason(item, quote_n: str) -> str | None:
+    line = [(float(m.group(1)), float(m.group(2))) for m in _ORDER_LINE.finditer(quote_n)]
+    volumes = _numbers_with_unit(quote_n, "ml") + [v for v, _ in line]
+    minutes = _numbers_with_unit(quote_n, "min") + [m for _, m in line]
+    intervals = [float(m.group(1) or m.group(2)) for m in _INTERVAL.finditer(quote_n)]
+    return (
+        _pattern_reason(item.cal_per_oz, quote_n, "cal_per_oz", _calories(quote_n))
+        or _pattern_reason(item.volume_ml_per_feed, quote_n, "volume_ml_per_feed", volumes)
+        or _pattern_reason(item.duration_min, quote_n, "order_duration_min", minutes)
+        or _pattern_reason(item.ml_per_kg_day, quote_n, "ml_per_kg_day",
+                           _followed_by(quote_n, _ML_PER_KG))
+        or _pattern_reason(item.interval_hours, quote_n, "interval_hours", intervals)
+    )  # fmt: skip
+
+
+def _shift_row_reason(total, per_kg, quote_n: str) -> str | None:
+    """Second layout: a data row "NG/GT(mL/kg) | a(b) | c(d) | e(f) | g(h)" whose row label
+    names an intake and whose fourth pair is the sum of three shift pairs (g = a + c + e,
+    within 1 mL): the total is g(h). None when accepted, else the reason."""
+    cells = quote_n.split("|")
+    if not _INTAKE_ROW_LABEL.search(cells[0]):
+        return "label_missing"
+    pairs = [m and (float(m.group(1)), float(m.group(2)))
+             for m in (_CELL_PAIR.match(c) for c in cells[1:])]
+    for i in range(len(pairs) - 3):
+        window = pairs[i:i + 4]
+        if None in window:
+            continue
+        g, h = window[3]
+        if (abs(sum(a for a, _ in window[:3]) - g) <= SHIFT_SUM_TOLERANCE_ML
+                and (total is None or _same(g, total)) and (per_kg is None or _same(h, per_kg))):
+            return None
+    return "pair_mismatch"
+
+
+def _intake_reason(item, quote_n: str, lines: list | None) -> str | None:
+    """The quote lies on one line of the note (a row), so it can never stitch two rows
+    together, and the values are either the "A(B)" pair right after a "24 Hour Total"
+    label, or the summed last pair of a shift data row (see _shift_row_reason)."""
+    labelled = bool(_INTAKE_LABEL_RX.search(quote_n))
+    if not labelled and not _INTAKE_ROW_LABEL.search(quote_n.split("|")[0]):
+        return "label_missing"
+    total, per_kg = item.total_ml_24h, item.ml_per_kg_24h
+    if total is None and per_kg is None:
+        return "number_not_in_quote"
+    reason = _token_reason(total, quote_n, "total_ml_24h") or _token_reason(
+        per_kg, quote_n, "ml_per_kg_24h"
+    )
+    if reason is not None:
+        return reason
+    if lines is not None and not any(_contains(quote_n, line) for line in lines):
+        return "row_span"
+    if not labelled:
+        return _shift_row_reason(total, per_kg, quote_n)
+    for m in _INTAKE_PAIR.finditer(quote_n):
+        a, b = float(m.group(1)), float(m.group(2))
+        if (total is None or _same(a, total)) and (per_kg is None or _same(b, per_kg)):
+            return None
+    return "pair_mismatch"
+
+
+def _value_reason(field: str, item, quote_n: str, lines: list | None = None) -> str | None:
+    """None when the item's values are stated in its quote, else the first failing reason."""
+    if field == "feeds":
+        if _IMPERIAL.search(quote_n):
+            return "lb_oz_unsupported"
+        return _stated_reason(item.volume_ml, quote_n, "volume_ml", "ml") or _stated_reason(
+            item.duration_min, quote_n, "duration_min", "min"
+        )
+    if field == "measurements":
+        if item.kind == "weight_g":
+            return _weight_reason(item.value, quote_n)
+        if _IMPERIAL.search(quote_n):
+            return "lb_oz_unsupported"
+        return _stated_reason(item.value, quote_n, item.kind, "cm")
+    if field == "brady_events":
+        return _brady_reason(item, quote_n)
+    if field == "idfs":
+        return _idfs_reason(item, quote_n)
+    if field == "intakes":
+        return _intake_reason(item, quote_n, lines)
+    if field == "feeding_order":
+        return _order_reason(item, quote_n)
+    return None
 
 
 def _values_ok(field: str, item, quote_n: str) -> bool:
-    if field == "feeds":
-        return (
-            not _IMPERIAL.search(quote_n)
-            and _stated(item.volume_ml, quote_n, "volume_ml", "ml")
-            and _stated(item.duration_min, quote_n, "duration_min", "min")
-        )
-    if field == "measurements":
-        if _IMPERIAL.search(quote_n):
-            return False
-        if item.kind == "weight_g":
-            return _weight_ok(item.value, quote_n)
-        return _stated(item.value, quote_n, item.kind, "cm")
-    if field == "brady_events":
-        return _brady_ok(item.count, quote_n)
-    return True
+    return _value_reason(field, item, quote_n) is None
 
 
 # --- grounding and duplicates ---------------------------------------------------------
-def _ground_text_fields(field: str, item, quote_n: str) -> tuple[object, int]:
-    """Null displayed free-text fields that are not whole tokens inside the item's quote."""
+def _route_stated(route: str, quote_n: str) -> bool:
+    if route == "not_stated":
+        return True
+    found = {name for name, rx in _ROUTE_WORDS.items() if rx.search(quote_n)}
+    return len(found) >= 2 if route == "mixed" else route in found
+
+
+def _ground_text_fields(field: str, item, quote_n: str) -> tuple[object, list[str]]:
+    """Null displayed free-text fields that are not whole tokens inside the item's quote,
+    and set a route the quote does not name to not_stated."""
     quote = _Text(quote_n)
     nulled = {}
     for name in GROUNDED_TEXT.get(field, ()):
@@ -235,12 +608,28 @@ def _ground_text_fields(field: str, item, quote_n: str) -> tuple[object, int]:
         if value is None:
             continue
         value_n = _model_text(value) if isinstance(value, str) else ""
-        ok = bool(value_n) and _POISON not in value_n and _contains(value_n, quote)
-        if ok and name == "idfs_text":
-            ok = bool(_IDFS_WORDS.search(value_n))
-        if not ok:
+        if not (value_n and _POISON not in value_n and _contains(value_n, quote)):
             nulled[name] = None
-    return (item.model_copy(update=nulled) if nulled else item), len(nulled)
+    names = list(nulled)
+    if field in ("feeds", "feeding_order") and not _route_stated(item.route, quote_n):
+        nulled["route"] = "not_stated"
+        names.append("route")
+    return (item.model_copy(update=nulled) if nulled else item), names
+
+
+def period_kind(text: str) -> str:
+    """'short' (clearly at most 24 h), 'long' (recognized as longer than 24 h), 'span'
+    (another time span, left for the tracker) or 'not_span' (context, not a period)."""
+    s = normalize(text).rstrip(".")
+    if period_is_short(s):
+        return "short"
+    if _LONG_PERIOD.search(s):
+        return "long"
+    for m in _PERIOD_NUMBER.finditer(s):
+        n, unit = int(m.group(1)), m.group(2)
+        if (unit.startswith("d") and n >= 2) or (not unit.startswith("d") and n > 24):
+            return "long"
+    return "span" if _TIME_SPAN.search(s) else "not_span"
 
 
 def _dedupe_key(field: str, item, quote_n: str) -> str:
@@ -251,45 +640,176 @@ def _dedupe_key(field: str, item, quote_n: str) -> str:
     return json.dumps(data, sort_keys=True)
 
 
+@dataclass(frozen=True)
+class GuardResult:
+    """Guarded facts plus counts keyed by fixed names only (see guard_details)."""
+
+    facts: NoteFacts = field(repr=False)
+    drops: dict[str, int]
+    reasons: dict[str, dict[str, int]]
+    ungrounded_by_field: dict[str, int]
+
+    def reason_payload(self) -> dict:
+        """The reason counts for note_facts.guard_json (fixed keys, ints only)."""
+        return {
+            "reasons": {fam: dict(counts) for fam, counts in self.reasons.items()},
+            "ungrounded_by_field": dict(self.ungrounded_by_field),
+        }
+
+
 def apply_guard(facts: NoteFacts, note_text: str) -> tuple[NoteFacts, dict[str, int]]:
     """Return a guarded copy of `facts` and counts keyed by fixed names.
 
     - Items whose quote is not in the note, or whose values the quote does not state,
-      are dropped and counted per field (respiratory_support becomes None).
-    - Ungrounded idfs_text / time_text / period_text become None: "ungrounded_fields".
+      are dropped and counted per field (respiratory_support and feeding_order become
+      None); brady rows with a period longer than 24 hours are dropped too.
+    - Ungrounded time_text / event_date_text / period_text become None, unnamed routes
+      not_stated, and non-period period_text None: "ungrounded_fields".
+    - An unverified none_reported brady_status becomes not_mentioned: "brady_status".
     - Repeated items (same field, quote and values; for brady_events the same quote)
       are kept once: "duplicates".
-    Only nonzero counts are returned.
+    Only nonzero counts are returned. guard_details also gives the drop reasons.
     """
-    note = _Text(normalize(note_text) if isinstance(note_text, str) else "")
+    result = guard_details(facts, note_text)
+    return result.facts, result.drops
+
+
+def _long_in_quote(quote_n: str) -> bool:
+    """The quote itself names a span longer than 24 hours (days, weeks, "since ...")."""
+    return period_kind(quote_n) == "long" or bool(_SINCE.search(quote_n))
+
+
+def _check_brady(item, quote_n: str, nulled: list[str]) -> tuple[object, list, str | None]:
+    """Brady rows: a date or period the quote does not hold, or a date or long span in the
+    quote that the row does not carry, makes the row undatable: it is dropped (so it can
+    never count on the note day). A count the quote does not state becomes not stated."""
+    if "event_date_text" in nulled or "period_text" in nulled:
+        return item, nulled, "ungrounded_qualifier"
+    if item.period_text is not None:
+        kind = period_kind(item.period_text)
+        if kind == "long":
+            return item, nulled, "period_out_of_scope"
+        if kind == "not_span":
+            item = item.model_copy(update={"period_text": None})
+            nulled = [*nulled, "period_not_time_span"]
+    if item.event_date_text is None and _DATE.search(quote_n):
+        return item, nulled, "date_not_captured"
+    if item.period_text is None and _long_in_quote(quote_n):
+        return item, nulled, "period_out_of_scope"
+    if item.count_stated and not _stated_counts(quote_n):
+        item = item.model_copy(update={"count": None, "count_stated": False})
+        nulled = [*nulled, "count"]
+    return item, nulled, None
+
+
+def _check_item(name: str, item, note) -> tuple[object, str | None, list, str | None]:
+    """(item after grounding, normalized quote, nulled field names, drop reason)."""
+    quote_n, reason = _quote_check(item.quote, note)
+    if reason is None:
+        reason = _value_reason(name, item, quote_n, note.lines)
+    if reason is not None:
+        return item, None, [], reason
+    item, nulled = _ground_text_fields(name, item, quote_n)
+    if name == "brady_events":
+        item, nulled, reason = _check_brady(item, quote_n, nulled)
+        if reason is not None:
+            return item, None, [], reason
+    return item, quote_n, nulled, None
+
+
+def _none_statement(quote_n: str) -> bool:
+    """A verified "no events" statement: a negation bound to a brady-family word in its
+    clause ("no A/B/D's", "A/B/D's: none"), or a bare "no events/episodes" in a sentence
+    that is about breathing or status (room air, VSS, stable, apnea, ...). Clauses naming
+    other things (emesis, family, crying, medications, ...) never count."""
+    for clause in _STATUS_CLAUSE.split(quote_n):
+        if _FAMILY_NEGATION.search(clause) and not _NOT_BRADY.search(clause):
+            return True
+    for sentence in _SENTENCE.split(quote_n):
+        if _NOT_BRADY.search(sentence):
+            continue
+        if _FAMILY_NONE.search(sentence):
+            return True
+        if _BARE_NONE.search(sentence) and _STATUS_WORDS.search(_BARE_NONE.sub(" ", sentence)):
+            return True
+    return False
+
+
+def _status_ok(facts: NoteFacts, note) -> bool:
+    quote_n, reason = _quote_check(facts.brady_none_quote, note)
+    if reason is not None or any(n > 0 for n in _stated_counts(quote_n)):
+        return False  # the same quote reports events
+    return _none_statement(quote_n)
+
+
+def guard_details(facts: NoteFacts, note_text: str) -> GuardResult:
+    """apply_guard plus reason counts: per family (FAMILIES) every reason in REASONS
+    (zero-filled), and nulled fields per name (UNGROUNDED_FIELDS)."""
+    text = note_text if isinstance(note_text, str) else ""
+    note = _Text(normalize(text))
+    note.lines = [_Text(normalize(line)) for line in text.split("\n")]
     update: dict = {}
     drops: dict[str, int] = {}
+    reasons = {fam: dict.fromkeys(REASONS, 0) for fam in FAMILIES}
+    by_field = dict.fromkeys(UNGROUNDED_FIELDS, 0)
     ungrounded = duplicates = 0
-    for field in LIST_FIELDS:
-        items = getattr(facts, field)
+
+    def count_nulled(family: dict, nulled: list[str]) -> None:
+        nonlocal ungrounded
+        for name in nulled:
+            ungrounded += 1
+            if name == "period_not_time_span":
+                by_field["period_text"] += 1
+                family["period_not_time_span"] += 1
+            else:
+                by_field[name] += 1
+                family["ungrounded_text"] += 1
+
+    for name in LIST_FIELDS:
+        family = reasons[FAMILY_OF[name]]
         kept, seen, failed = [], set(), 0
-        for item in items:
-            quote_n = _clean_quote(item.quote)
-            if quote_n is None or not _contains(quote_n, note) or not _values_ok(field, item, quote_n):
+        for item in getattr(facts, name):
+            item, quote_n, nulled, reason = _check_item(name, item, note)
+            if reason is not None:
                 failed += 1
+                family[reason] += 1
                 continue
-            item, n = _ground_text_fields(field, item, quote_n)
-            key = _dedupe_key(field, item, quote_n)
+            key = _dedupe_key(name, item, quote_n)
             if key in seen:
                 duplicates += 1
                 continue
             seen.add(key)
-            ungrounded += n
+            count_nulled(family, nulled)
             kept.append(item)
         if failed:
-            drops[field] = failed
-        update[field] = kept
-    resp = facts.respiratory_support
-    if resp is not None and not _verify_text(resp.quote, note):
-        drops["respiratory_support"] = 1
-        update["respiratory_support"] = None
+            drops[name] = failed
+        update[name] = kept
+    for name in SINGLE_FIELDS:
+        item = getattr(facts, name)
+        if item is None:
+            continue
+        family = reasons[FAMILY_OF[name]]
+        if name == "respiratory_support":
+            _, reason = _quote_check(item.quote, note)
+            nulled = []
+        else:
+            item, _, nulled, reason = _check_item(name, item, note)
+        if reason is not None:
+            drops[name] = 1
+            family[reason] += 1
+            update[name] = None
+            continue
+        count_nulled(family, nulled)
+        if nulled:
+            update[name] = item
+    if facts.brady_status == "none_reported" and not _status_ok(facts, note):
+        drops[STATUS] = 1
+        reasons["brady"]["status_unverified"] += 1
+        update.update(brady_status="not_mentioned", brady_none_quote=None)
+    elif facts.brady_status != "none_reported" and facts.brady_none_quote is not None:
+        update["brady_none_quote"] = None  # only a verified none statement keeps a quote
     if ungrounded:
         drops[UNGROUNDED] = ungrounded
     if duplicates:
         drops[DUPLICATES] = duplicates
-    return facts.model_copy(update=update), drops
+    return GuardResult(facts.model_copy(update=update), drops, reasons, by_field)

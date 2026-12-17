@@ -12,6 +12,17 @@ Calendar shape per patient (days are local days in America/Los_Angeles, day 0 = 
 - bradycardia pattern per day: timed clock events (e.g. 02:15), untimed counts, or none;
 - day 8 has only a physical-therapy note (brady "not stated"), day 10 only no-event
   statements, day 5 has a note weight that conflicts with the API weight.
+
+facts-v2 coverage (every field, all guard-clean): MD notes carry a "Current Diet:" order
+line (per-feed volume before "Infuse Over (min)"), an intake table with a "24 Hour Total"
+row,
+a weight in g or in kg with lb/oz, a "Weight change:" line (never a weight), on days
+with events "occasional events" (count not stated), and from the first event day on a
+dated B/D row naming the latest event day so far, copied forward into later MD notes
+(also on no-event days) as real notes do; the tracker attributes it to that date. Nursing notes
+carry IDFS scores on their own lines, "Pump feeding" (route not stated) and an explicit
+no-event statement (brady_status none_reported). Dietitian notes carry a plan order
+(cal, HMF, mL/kg/day, Q3 hr). Specialist notes are brady_status not_mentioned.
 """
 
 import base64
@@ -26,6 +37,9 @@ from nicu.config import PatientConfig
 from nicu.extract.schema import (
     BradyEvent,
     Feed,
+    FeedingOrder,
+    IdfsScore,
+    Intake,
     NoteEvent,
     NoteFacts,
     NoteMeasurement,
@@ -89,7 +103,13 @@ class _Note:
     def __init__(self, role: str, label: str, dol: int):
         self.role = role
         self.sentences = [f"{label} {_ROLES[role][2].lower()}, day of life {dol}."]
+        self.blocks: dict[int, str] = {}  # extra HTML (tables) before sentence index
         self.feeds: list[Feed] = []
+        self.idfs: list[IdfsScore] = []
+        self.order: FeedingOrder | None = None
+        self.intakes: list[Intake] = []
+        self.brady_status = "not_mentioned"
+        self.none_quote: str | None = None
         self.brady: list[BradyEvent] = []
         self.meas: list[NoteMeasurement] = []
         self.resp: RespSupport | None = None
@@ -99,14 +119,27 @@ class _Note:
         self.sentences.append(sentence)
         return sentence
 
+    def table(self, html: str) -> None:
+        self.blocks[len(self.sentences)] = html
+
+    def none_reported(self, sentence: str) -> None:
+        self.say(sentence + ".")
+        self.brady_status, self.none_quote = "none_reported", sentence
+
     def html(self) -> str:
-        body = "".join(f"<p>{s}</p>" for s in self.sentences)
-        return f"<html><body>{body}</body></html>"
+        body = "".join(self.blocks.get(i, "") + f"<p>{s}</p>" for i, s in enumerate(self.sentences))
+        return f"<html><body>{body}{self.blocks.get(len(self.sentences), '')}</body></html>"
 
     def facts(self) -> NoteFacts:
+        status = "events" if self.brady else self.brady_status
         return NoteFacts(
             author_role=_ROLES[self.role][3],
             feeds=self.feeds,
+            idfs=self.idfs,
+            feeding_order=self.order,
+            intakes=self.intakes,
+            brady_status=status,
+            brady_none_quote=self.none_quote if status == "none_reported" else None,
             brady_events=self.brady,
             measurements=self.meas,
             respiratory_support=self.resp,
@@ -138,13 +171,11 @@ def _feed_phrase(rng: random.Random, d: int, clock: str, i: int) -> tuple[Feed, 
     phrase, milk = rng.choice(_MILKS)
     if d < 5 or (d < 10 and i % 2):
         quote = f"{clock} took {volume} mL of {phrase} by NG tube over {minutes} min"
-        feed = Feed(volume_ml=volume, duration_min=minutes, route="tube", milk=milk,
-                    idfs_text=None, quote=quote)
+        feed = Feed(volume_ml=volume, duration_min=minutes, route="tube", milk=milk, quote=quote)
         return feed, quote
-    idfs = f"IDFS readiness {rng.randint(1, 3)}, quality {rng.randint(2, 4)}"
-    quote = f"{clock} took {volume} mL of {phrase} by bottle over {minutes} min, {idfs}"
+    quote = f"{clock} took {volume} mL of {phrase} by bottle over {minutes} min"
     return Feed(volume_ml=volume, duration_min=minutes, route="bottle", milk=milk,
-                idfs_text=idfs, quote=quote), quote
+                quote=quote), quote
 
 
 def _brady_timed(rng: random.Random, shift: str) -> list[tuple[str, str]]:
@@ -171,7 +202,7 @@ def _nurse_note(rng, label, d, day_label, shift, kind, feeds_n, timed_override=N
     count = 0
     if kind == "timed" and timed_override is not None:
         for clock, stim in timed_override:
-            quote = f"{prefix}: bradycardia event at {clock}, {stim}"
+            quote = f"{prefix}: 1 bradycardia event at {clock}, {stim}"
             note.brady.append(
                 BradyEvent(count=1, time_text=clock, period_text=period,
                            stimulation="tactile" if stim.startswith("tactile") else "none", quote=quote)
@@ -187,17 +218,58 @@ def _nurse_note(rng, label, d, day_label, shift, kind, feeds_n, timed_override=N
         note.say(quote + ", resolved on their own.")
         count = n
     else:
-        note.say(f"No bradycardia or apnea events {period}.")
+        note.none_reported(f"No bradycardia or apnea events {period}")
+    if shift == "day" and d % 3 == 0:
+        q = "Pump feeding over 90 minutes"
+        note.feeds.append(Feed(volume_ml=None, duration_min=90, route="not_stated",
+                               milk="not_stated", quote=q))
+        note.say(q + ".")
+    if d >= 5:
+        r, qual = rng.randint(1, 3), rng.randint(2, 4)
+        note.say("Most Recent Readiness and Quality Score:")
+        note.say(f"IDFS Readiness: {r}")
+        note.say(f"IDFS Quality: {qual}")
+        note.idfs.append(IdfsScore(readiness=r, quality=qual,
+                                   quote=f"IDFS Readiness: {r} IDFS Quality: {qual}"))
     note.say("Temperature stable in the isolette, skin intact.")
     return note, count
 
 
-def _md_note(rng, label, d, days, weight, plan_kind, total, patient_idx):
+def _lb_oz(grams: int) -> str:
+    ounces = grams / 28.349523125
+    return f"{int(ounces // 16)} lb {ounces % 16:.1f} oz"
+
+
+def _shift_column_intake(note: "_Note", volume: int, grams: int) -> None:
+    """I&O table variant: a header row of shifts and one NG/GT data row whose last pair
+    is the 24 hour total (the sum of the three shifts)."""
+    shifts = (volume * 3, volume * 3, volume * 2)
+    kg = grams / 1000
+    cells = [f"{ml}({ml / kg:.2f})" for ml in shifts]
+    total = sum(shifts)
+    total_cell = f"{total}({total / kg:.2f})"
+    note.table(
+        "<table><tr><th>Shift</th><th>0700-1459</th><th>1500-2259</th><th>2300-0659</th>"
+        "<th>24 Hour Total</th></tr><tr><td>NG/GT(mL/kg)</td>"
+        + "".join(f"<td>{c}</td>" for c in (*cells, total_cell)) + "</tr></table>"
+    )
+    note.intakes.append(Intake(
+        total_ml_24h=total, ml_per_kg_24h=float(f"{total / kg:.2f}"),
+        quote="NG/GT(mL/kg) | " + " | ".join((*cells, total_cell)),
+    ))
+
+
+def _md_note(rng, label, d, days, weight, plan_kind, total, patient_idx, day: date,
+             last_event_day: date | None = None, intake_layout: str = "rows"):
     note = _Note("md", label, d)
     shown = weight + 40 if d == CONFLICT_DAY else weight
-    q = f"Weight today {shown:,} g"
+    if d % 2:
+        q = f"Current weight: {shown / 1000:.3f} kg ({_lb_oz(shown)})"
+    else:
+        q = f"Weight today {shown:,} g"
     note.meas.append(NoteMeasurement(kind="weight_g", value=shown, quote=q))
     note.say(q + ".")
+    note.say(f"Weight change: 0.0{rng.randint(1, 4)} kg.")
     if d % 7 == 0:
         head, length = 25.0 + d * 0.15, 36.0 + d * 0.2
         hq, lq = f"Head circumference {head:.1f} cm", f"length {length:.1f} cm"
@@ -213,14 +285,47 @@ def _md_note(rng, label, d, days, weight, plan_kind, total, patient_idx):
     note.resp = RespSupport(mode=mode, quote=rq)
     note.say(f"Respiratory: {rq}.")
     if plan_kind == "none" or total == 0:
-        note.say("No bradycardia or apnea events in the past 24 hours.")
+        note.none_reported("No bradycardia or apnea events in the past 24 hours")
     else:
         bq = f"{total} bradycardia events in the past 24 hours"
         note.brady.append(
             BradyEvent(count=total, time_text=None, period_text="past 24 hours", stimulation="not_stated", quote=bq)
         )
         note.say(bq + ".")
+        oq = "Continues to have occasional events, self-resolved"
+        note.brady.append(BradyEvent(count=None, count_stated=False, time_text=None, period_text=None,
+                                     stimulation="not_stated", quote=oq))
+        note.say(oq + ".")
+    if last_event_day is not None:  # copy-forward: the same dated line in every later note
+        stamp = f"{last_event_day.month}/{last_event_day.day}"
+        dq = f"Had 1 B/D requiring gentle stim {stamp}"
+        note.brady.append(BradyEvent(count=1, time_text=None, event_date_text=stamp,
+                                     period_text=None, stimulation="tactile", quote=dq))
+        note.say(dq + ".")
     note.say("Feeds advancing as tolerated with fortified maternal milk, 140 mL/kg/day.")
+    volume = min(5 + 2 * d, 48)
+    oq = (f"Current Diet: Maternal milk 24 Cals/oz; EBM; NG Tube; HMF; {volume}; "
+          "Infuse Over (min): 60 min")
+    note.order = FeedingOrder(cal_per_oz=24, milk="mother", fortifier="hmf", route="tube",
+                              volume_ml_per_feed=volume, duration_min=60, ml_per_kg_day=None,
+                              interval_hours=None, quote=oq)
+    note.say(oq + "; Special Instructions: none.")
+    shift_ml = volume * 4
+    per_kg = round(shift_ml / (shown / 1000), 1)
+    total_per_kg = round(2 * shift_ml / (shown / 1000), 1)
+    if intake_layout == "shift_columns":
+        _shift_column_intake(note, volume, shown)
+    else:
+        note.table(
+            "<table><tr><th>Intake</th><th>NG</th></tr>"
+            f"<tr><td>Day</td><td>{shift_ml}({per_kg})</td></tr>"
+            f"<tr><td>Night</td><td>{shift_ml}({per_kg})</td></tr>"
+            f"<tr><td>24 Hour Total</td><td>{2 * shift_ml}({total_per_kg})</td></tr></table>"
+        )
+        note.intakes.append(Intake(
+            total_ml_24h=2 * shift_ml, ml_per_kg_24h=total_per_kg,
+            quote=f"24 Hour Total | {2 * shift_ml}({total_per_kg})",
+        ))
     if d == 3 + patient_idx:
         q = "Started phototherapy for hyperbilirubinemia"
         note.events.append(NoteEvent(category="phototherapy", needs_followup=False, quote=q))
@@ -248,20 +353,23 @@ def _specialist(rng, label, d, role):
         note.say("Boundaries and containment supported, calm state maintained.")
     elif role == "slp":
         v, m = rng.choice((8, 10, 12)), rng.choice((10, 15))
-        q = f"took {v} mL over {m} min during the oral feeding trial"
-        note.feeds.append(Feed(volume_ml=v, duration_min=m, route="bottle", milk="not_stated",
-                               idfs_text=None, quote=q))
+        q = f"took {v} mL by bottle over {m} min during the oral feeding trial"
+        note.feeds.append(Feed(volume_ml=v, duration_min=m, route="bottle", milk="not_stated", quote=q))
         note.say(f"Oral motor stimulation, then {q}.")
     elif role == "music":
         note.say("Live lullaby session, infant settled with a steady breathing pattern.")
     elif role == "lactation":
         m = rng.choice((10, 15))
         q = f"Mother breastfed for {m} min with latch support"
-        note.feeds.append(Feed(volume_ml=None, duration_min=m, route="breast", milk="mother",
-                               idfs_text=None, quote=q))
+        note.feeds.append(Feed(volume_ml=None, duration_min=m, route="breast", milk="mother", quote=q))
         note.say(q + ".")
     else:
         note.say("Reviewed intake and growth chart, continue current fortification plan.")
+        q = "Plan: Continue 24 cal feeds with HMF at 150 mL/kg/day, Q3 hr"
+        note.order = FeedingOrder(cal_per_oz=24, milk="not_stated", fortifier="hmf",
+                                  route="not_stated", volume_ml_per_feed=None, duration_min=None,
+                                  ml_per_kg_day=150, interval_hours=3, quote=q)
+        note.say(q + ".")
     return note
 
 
@@ -307,7 +415,7 @@ def _labs(key, idx, start, days) -> list[dict]:
     return out
 
 
-def _patient_resources(key, label, idx, rng, start, days, plan) -> tuple[list[dict], list[tuple[_Note, str, datetime]]]:
+def _patient_resources(key, label, idx, rng, start, days, plan, intake_layout="rows") -> tuple[list[dict], list[tuple[_Note, str, datetime]]]:
     res: list[dict] = [
         {"resourceType": "Patient", "id": f"{key}-pat", "name": [{"text": label}],
          "birthDate": start.isoformat(), "gender": "unknown"},
@@ -339,6 +447,7 @@ def _patient_resources(key, label, idx, rng, start, days, plan) -> tuple[list[di
     res += _labs(key, idx, start, days)
 
     notes: list[tuple[_Note, str, datetime]] = []  # (note, doc id, written time)
+    last_event_day: date | None = None
     for d in range(days):
         day = start + timedelta(days=d)
         kind = plan[d]
@@ -355,7 +464,10 @@ def _patient_resources(key, label, idx, rng, start, days, plan) -> tuple[list[di
         if kind == "untimed":
             night, n1 = _nurse_note(rng, label, d, "night", "night", "untimed", 2)
         total = n1 + n2
-        md = _md_note(rng, label, d, days, weights[d], kind, total, idx)
+        if kind != "none" and total > 0:
+            last_event_day = day
+        md = _md_note(rng, label, d, days, weights[d], kind, total, idx, day, last_event_day,
+                      intake_layout)
         notes += [
             (night, f"{key}-doc-{d:02d}-n1", _utc(day, 7, 15)),
             (md, f"{key}-doc-{d:02d}-md", _utc(day, 10, 30)),
@@ -394,8 +506,11 @@ def generate_stay(
     days: int = 19,
     patient_keys: tuple[str, ...] = ("twin_a", "twin_b"),
     end_date: date = FAKE_END_DATE,
+    intake_layout: str = "rows",
 ) -> SyntheticStay:
-    """A deterministic invented stay. `end_date` is the last day; birth is `days - 1` earlier."""
+    """A deterministic invented stay. `end_date` is the last day; birth is `days - 1` earlier.
+    intake_layout "rows" (default: a "24 Hour Total | A(B)" row) or "shift_columns" (a
+    shift header row above one NG/GT data row whose last pair is the total)."""
     rng = random.Random(seed)
     start = end_date - timedelta(days=days - 1)
     resources: dict[str, list[dict]] = {}
@@ -404,7 +519,7 @@ def generate_stay(
     for idx, key in enumerate(patient_keys):
         label = f"Twin {chr(ord('A') + idx)}"
         plan = _brady_plan(rng, days)
-        res, notes = _patient_resources(key, label, idx, rng, start, days, plan)
+        res, notes = _patient_resources(key, label, idx, rng, start, days, plan, intake_layout)
         docs, f = _doc_resources(key, notes)
         resources[key] = res + docs
         facts.update(f)

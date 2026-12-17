@@ -96,10 +96,14 @@ def test_every_note_has_facts_and_every_quote_is_verbatim():
 
             facts = stay.facts[hashlib.sha256(text.encode()).hexdigest()]
             norm = normalize(text)
-            quotes = [i.quote for f in ("feeds", "brady_events", "measurements", "events")
+            quotes = [i.quote for f in ("feeds", "brady_events", "measurements", "events",
+                                        "idfs", "intakes")
                       for i in getattr(facts, f)]
-            if facts.respiratory_support:
-                quotes.append(facts.respiratory_support.quote)
+            for single in (facts.respiratory_support, facts.feeding_order):
+                if single:
+                    quotes.append(single.quote)
+            if facts.brady_none_quote:
+                quotes.append(facts.brady_none_quote)
             assert all(normalize(q) in norm for q in quotes)
             n += 1
     assert n >= 19 * 2 * 3
@@ -136,7 +140,23 @@ def test_clinical_coverage_in_facts():
     assert any(b.time_text and b.time_text != "02:15" for b in brady)
     feeds = [x for f in facts for x in f.feeds]
     assert any(x.volume_ml and x.duration_min for x in feeds)
-    assert any(x.idfs_text for x in feeds)
+    assert any(x.route == "not_stated" and x.duration_min for x in feeds)  # "pump feeding"
+    assert {x.route for x in feeds} >= {"tube", "bottle", "breast", "not_stated"}
+    idfs = [i for f in facts for i in f.idfs]
+    assert idfs and all(1 <= i.readiness <= 5 and 1 <= i.quality <= 4 for i in idfs)
+    orders = [f.feeding_order for f in facts if f.feeding_order]
+    assert any(o.volume_ml_per_feed and o.duration_min and o.cal_per_oz for o in orders)
+    assert any(o.ml_per_kg_day and o.interval_hours for o in orders)
+    assert any(f.intakes and f.intakes[0].total_ml_24h and f.intakes[0].ml_per_kg_24h
+               for f in facts)
+    assert {f.brady_status for f in facts} == {"events", "none_reported", "not_mentioned"}
+    assert all((f.brady_none_quote is not None) == (f.brady_status == "none_reported")
+               for f in facts)
+    assert any(b.count is None and not b.count_stated for b in brady)
+    assert any(b.event_date_text for b in brady)
+    weights = [m for f in facts for m in f.measurements if m.kind == "weight_g"]
+    assert any("lb" in m.quote and "kg" in m.quote for m in weights)
+    assert any(m.quote.startswith("Weight today") for m in weights)
     assert any(e.needs_followup for f in facts for e in f.events)
     assert {f.author_role for f in facts} >= {
         "physician_neonatology", "nurse", "physical_therapy", "occupational_therapy",
@@ -196,3 +216,28 @@ def test_days_parameter_and_timezone_days():
     }
     assert len(days) == 7
     assert ZoneInfo(TZ)
+
+
+def test_notes_keep_lines_and_tables():
+    texts = [t for per in _texts(generate_stay()).values() for t in per.values()]
+    assert all("\n" in t for t in texts)
+    assert any("24 Hour Total" in t and " | " in t for t in texts)
+    assert any("Infuse Over (min):" in t for t in texts)
+    assert any("Weight change:" in t for t in texts)  # a change line is never a weight
+
+
+def test_shift_column_intake_layout_is_guard_clean():
+    import hashlib
+
+    stay = generate_stay(days=6, intake_layout="shift_columns")
+    texts = [t for per in _texts(stay).values() for t in per.values()]
+    assert any(t.count("\n") and "24 Hour Total" in t and "NG/GT(mL/kg) |" in t for t in texts)
+    intakes = 0
+    for text in texts:
+        facts = stay.facts[hashlib.sha256(text.encode()).hexdigest()]
+        guarded, drops = apply_guard(facts, text)
+        assert drops == {} and guarded == facts
+        intakes += len(facts.intakes)
+    assert intakes > 0
+    default = generate_stay(days=6)
+    assert _dump(default) != _dump(stay)  # the default seed keeps the row layout

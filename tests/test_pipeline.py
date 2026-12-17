@@ -9,7 +9,7 @@ import pytest
 import nicu.sync as sync_mod
 from nicu.config import AiConfig, Config, FhirConfig
 from nicu.derive import brady, followups, visits
-from nicu.derive.feeding import latest_feeding
+from nicu.derive.feeding import feeding_card, latest_feeding
 from nicu.derive.growth import growth
 from nicu.derive.timeutil import today
 from nicu.extract.runner import ExtractionStats
@@ -96,6 +96,7 @@ def _derived(conn, key):
         "growth": growth(conn, key, TZ, today(NOW, TZ)),
         "last_seen": visits.last_seen(conn, key, NOW),
         "followups": followups.compute(conn, key, TZ, NOW),
+        "card": feeding_card(conn, key, TZ, NOW),
     }
 
 
@@ -116,6 +117,13 @@ def test_end_to_end_matches_ground_truth(env, tmp_path):
         assert any(v is not None for _, v in got["tracker"].strip_7d)
         assert got["feeding"] is not None and got["growth"].latest is not None
         assert got["last_seen"] and got["followups"]
+        # task 14b: zero only from none_reported, silence is not stated, and the
+        # copy-forward dated rows land on their own (earlier) day
+        flags = set(got["tracker"].day_flags_7d.values())
+        assert {"count", "none_reported", "not_stated"} <= flags, key
+        assert got["tracker"].last_event_date is not None
+        card = got["card"]
+        assert card.order and card.order.volume_ml and card.idfs and card.intake, key
         assert got == want, key
 
 

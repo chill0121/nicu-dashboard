@@ -4,6 +4,11 @@ Privacy: the generated JSON schema holds field names and fixed vocabularies only
 docstrings, descriptions or examples), because schemas are cached outside PHI
 protections. Model reprs never show free text, and parse errors never carry input.
 
+OUTPUT_SCHEMA requires every field (the model must always answer each one) and carries
+no descriptions. The pydantic models give the fields added in facts-v2 defaults
+(brady_status "not_mentioned", empty lists, None, count_stated True) so parsing stays
+lenient; the defaults are stripped from the schema sent to the model.
+
 parse_facts is the only public parse path. Other code must not call
 NoteFacts.model_validate / model_validate_json or the SDK's messages.parse, because
 pydantic validation errors echo the input (note text). A test enforces this for the
@@ -20,6 +25,9 @@ __all__ = [
     "PROMPT_VERSION",
     "BradyEvent",
     "Feed",
+    "FeedingOrder",
+    "IdfsScore",
+    "Intake",
     "InvalidFacts",
     "NoteEvent",
     "NoteFacts",
@@ -28,7 +36,7 @@ __all__ = [
     "parse_facts",
 ]
 
-PROMPT_VERSION = "facts-v1"
+PROMPT_VERSION = "facts-v2"
 
 AuthorRole = Literal[
     "physician_neonatology",
@@ -51,6 +59,9 @@ AuthorRole = Literal[
 ]
 FeedRoute = Literal["breast", "bottle", "tube", "mixed", "not_stated"]
 MilkType = Literal["mother", "donor", "formula", "fortified", "not_stated"]
+OrderMilk = Literal["mother", "donor", "mixed", "formula", "not_stated"]
+Fortifier = Literal["none", "hmf", "other", "not_stated"]
+BradyStatus = Literal["events", "none_reported", "not_mentioned"]
 Stimulation = Literal["none", "tactile", "other", "not_stated"]
 MeasurementKind = Literal["weight_g", "length_cm", "head_cm"]
 RespMode = Literal[
@@ -78,7 +89,7 @@ class _Fact(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     def __repr_args__(self):
-        # Free text (quotes, IDFS and time text) never appears in repr/str; lists show counts.
+        # Free text (quotes, time and date text) never appears in repr/str; lists show counts.
         for name in type(self).model_fields:
             value = getattr(self, name)
             if isinstance(value, str) and name in _FREE_TEXT:
@@ -89,7 +100,7 @@ class _Fact(BaseModel):
                 yield name, value
 
 
-_FREE_TEXT = {"quote", "idfs_text", "time_text", "period_text"}
+_FREE_TEXT = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote"}
 
 
 class Feed(_Fact):
@@ -97,13 +108,38 @@ class Feed(_Fact):
     duration_min: float | None
     route: FeedRoute
     milk: MilkType
-    idfs_text: str | None
+    quote: str
+
+
+class IdfsScore(_Fact):
+    readiness: int | None
+    quality: int | None
+    quote: str
+
+
+class FeedingOrder(_Fact):
+    cal_per_oz: float | None
+    milk: OrderMilk
+    fortifier: Fortifier
+    route: FeedRoute
+    volume_ml_per_feed: float | None
+    duration_min: float | None
+    ml_per_kg_day: float | None
+    interval_hours: float | None
+    quote: str
+
+
+class Intake(_Fact):
+    total_ml_24h: float | None
+    ml_per_kg_24h: float | None
     quote: str
 
 
 class BradyEvent(_Fact):
-    count: int
+    count: int | None
+    count_stated: bool = True
     time_text: str | None
+    event_date_text: str | None = None
     period_text: str | None
     stimulation: Stimulation
     quote: str
@@ -129,13 +165,33 @@ class NoteEvent(_Fact):
 class NoteFacts(_Fact):
     author_role: AuthorRole
     feeds: list[Feed]
+    idfs: list[IdfsScore] = []
+    feeding_order: FeedingOrder | None = None
+    intakes: list[Intake] = []
+    brady_status: BradyStatus = "not_mentioned"
+    brady_none_quote: str | None = None
     brady_events: list[BradyEvent]
     measurements: list[NoteMeasurement]
     respiratory_support: RespSupport | None
     events: list[NoteEvent]
 
 
-OUTPUT_SCHEMA = anthropic.transform_schema(NoteFacts)
+def _all_required(node):
+    """Every object requires all its properties; pydantic's default descriptions go."""
+    if isinstance(node, dict):
+        if isinstance(node.get("properties"), dict):
+            node["required"] = list(node["properties"])
+            for prop in node["properties"].values():
+                prop.pop("description", None)
+        for value in node.values():
+            _all_required(value)
+    elif isinstance(node, list):
+        for value in node:
+            _all_required(value)
+    return node
+
+
+OUTPUT_SCHEMA = _all_required(anthropic.transform_schema(NoteFacts))
 
 
 class InvalidFacts(ValueError):

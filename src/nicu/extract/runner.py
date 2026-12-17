@@ -26,8 +26,9 @@ chars/4 input-token estimate. Notes not sent count as `budget_stop`; they get no
 note_facts row, so they stay pending for the next run.
 
 Privacy: nothing here prints, logs, stores or raises note text, quotes, model output or
-error text. note_facts.facts_json holds only guard-approved facts and guard_json the
-guard's drop counts under GUARD_KEYS (rows with facts only); failures store a
+error text. note_facts.facts_json holds only guard-approved facts, raw_json the parsed
+facts before the guard (local only, for `nicu reguard`) and guard_json the guard's drop
+counts under GUARD_KEYS plus the reason counts (rows with facts only); failures store a
 status, tokens and cost. API errors are reduced to a class name and HTTP status, kept
 in the returned stats only.
 """
@@ -45,7 +46,15 @@ import anthropic
 
 from nicu.ai.client import error_kind
 from nicu.extract.prompt import MAX_TOKENS, SYSTEM_PROMPT, build_request
-from nicu.extract.quotes import DUPLICATES, LIST_FIELDS, UNGROUNDED, apply_guard
+from nicu.extract.quotes import (
+    DUPLICATES,
+    LIST_FIELDS,
+    SINGLE_FIELDS,
+    STATUS,
+    UNGROUNDED,
+    GuardResult,
+    guard_details,
+)
 from nicu.extract.schema import (
     OUTPUT_SCHEMA,
     PROMPT_VERSION,
@@ -67,7 +76,7 @@ MAX_ATTEMPTS = 3
 # HTTP statuses that end the run at once: the key or account is refused, never transient.
 AUTH_STATUSES = (401, 403)
 # Guard drop counts, fixed keys only. Unexpected keys from the guard go to "other".
-GUARD_KEYS = (*LIST_FIELDS, "respiratory_support", UNGROUNDED, DUPLICATES, "other")
+GUARD_KEYS = (*LIST_FIELDS, *SINGLE_FIELDS, STATUS, UNGROUNDED, DUPLICATES, "other")
 
 # USD per million tokens (input, output).
 PRICES = {
@@ -200,24 +209,32 @@ def _fixed_drops(drops: dict[str, int]) -> dict[str, int]:
     return fixed
 
 
+def guard_json(result: GuardResult) -> str:
+    """note_facts.guard_json: drop counts under GUARD_KEYS plus the reason counts."""
+    return json.dumps({**_fixed_drops(result.drops), **result.reason_payload()})
+
+
 def _record(
     conn, note: PendingNote, model: str, out: Outcome, usd: float, at: datetime,
-    drops: dict[str, int] | None = None,
+    guard: GuardResult | None = None, raw: str | None = None,
 ) -> None:
     payload = out.facts.model_dump_json() if out.facts is not None else None
-    guard = json.dumps(_fixed_drops(drops or {})) if out.facts is not None else None
+    counts = None
+    if out.facts is not None:
+        counts = guard_json(guard) if guard is not None else json.dumps(_fixed_drops({}))
+    raw = raw if out.facts is not None else None
     with conn:
         conn.execute(
             "INSERT INTO note_facts (patient_key, doc_id, doc_version, prompt_version, model,"
-            " status, facts_json, input_tokens, output_tokens, usd, created_at, guard_json, attempts)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)"
+            " status, facts_json, input_tokens, output_tokens, usd, created_at, guard_json,"
+            " raw_json, attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)"
             " ON CONFLICT (patient_key, doc_id, doc_version, prompt_version, model) DO UPDATE SET"
             " status=excluded.status, facts_json=excluded.facts_json,"
             " input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,"
             " usd=excluded.usd, created_at=excluded.created_at, guard_json=excluded.guard_json,"
-            " attempts=coalesce(note_facts.attempts, 1) + 1",
+            " raw_json=excluded.raw_json, attempts=coalesce(note_facts.attempts, 1) + 1",
             (note.patient_key, note.doc_id, note.doc_version, PROMPT_VERSION, model, out.status,
-             payload, out.input_tokens, out.output_tokens, usd, at.isoformat(), guard),
+             payload, out.input_tokens, out.output_tokens, usd, at.isoformat(), counts, raw),
         )
 
 
@@ -317,12 +334,14 @@ def run_extraction(
     def record(slot: int) -> None:
         note, _est = slots[slot]
         out = results[slot]
-        facts, drops = out.facts, {}
+        facts, drops, guard, raw = out.facts, {}, None, None
         if facts is not None:
-            facts, drops = apply_guard(facts, note.text)
+            raw = facts.model_dump_json()  # pre-guard, for offline re-guarding
+            guard = guard_details(facts, note.text)
+            facts, drops = guard.facts, guard.drops
         stored = Outcome(out.status, facts, out.input_tokens, out.output_tokens, out.error_kind)
         usd = cost_usd(model, out.input_tokens, out.output_tokens)
-        _record(conn, note, model, stored, usd, clock(), drops)
+        _record(conn, note, model, stored, usd, clock(), guard, raw)
         del slots[slot]
         for key, n in _fixed_drops(drops).items():
             stats.guard_drops[key] += n

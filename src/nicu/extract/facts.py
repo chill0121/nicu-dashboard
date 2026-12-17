@@ -14,6 +14,10 @@ text can change while doc_version stays the same. So every chosen row is read ba
 through parse_facts and guarded again against the current notes.text; items whose quote
 or values are no longer in the text are skipped and counted as stale_quote_skipped.
 
+Tables: feeds holds observed feeds only; a feeding order goes to feeding_orders (shown
+as "ordered"), the 24 h intake table to intakes, IDFS scores to idfs_scores, and every
+note gets one brady_status row (events / none_reported / not_mentioned).
+
 Every row takes `at` from notes.written_at. measurements.at is NOT NULL, so a note
 without a time gives no measurements (counted as skipped_no_time); other tables keep
 at=NULL. Brady counts are stored per note as extracted; per-day aggregation is derive's job.
@@ -52,12 +56,22 @@ def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple
     rows["visits"].append((doc_id, at, facts.author_role))
     for f in facts.feeds:
         rows["feeds"].append(
-            (doc_id, at, f.volume_ml, f.duration_min, f.route, f.milk, f.idfs_text, f.quote)
+            (doc_id, at, f.volume_ml, f.duration_min, f.route, f.milk, f.quote)
         )
     for b in facts.brady_events:
-        rows["brady_events"].append(
-            (doc_id, at, b.count, b.time_text, b.stimulation, b.period_text, b.quote)
-        )
+        rows["brady_events"].append((doc_id, at, b.count, b.time_text, b.stimulation,
+                                     b.period_text, b.quote, b.event_date_text,
+                                     int(b.count_stated)))  # fmt: skip
+    rows["brady_status"].append((doc_id, at, facts.brady_status, facts.brady_none_quote))
+    for i in facts.idfs:
+        rows["idfs_scores"].append((doc_id, at, i.readiness, i.quality, i.quote))
+    if facts.feeding_order is not None:
+        o = facts.feeding_order
+        rows["feeding_orders"].append((doc_id, at, o.cal_per_oz, o.milk, o.fortifier, o.route,
+                                       o.volume_ml_per_feed, o.duration_min, o.ml_per_kg_day,
+                                       o.interval_hours, o.quote))  # fmt: skip
+    for n in facts.intakes:
+        rows["intakes"].append((doc_id, at, n.total_ml_24h, n.ml_per_kg_24h, n.quote))
     for e in facts.events:
         rows["note_events"].append((doc_id, at, e.category, int(e.needs_followup), e.quote))
     if facts.respiratory_support is not None:
@@ -71,9 +85,19 @@ def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple
 _INSERT = {
     "visits": "INSERT INTO visits (patient_key, doc_id, at, role) VALUES (?,?,?,?)",
     "feeds": "INSERT INTO feeds (patient_key, doc_id, at, volume_ml, duration_min, route, milk,"
-    " idfs_text, quote) VALUES (?,?,?,?,?,?,?,?,?)",
+    " quote) VALUES (?,?,?,?,?,?,?,?)",
     "brady_events": "INSERT INTO brady_events (patient_key, doc_id, at, count, time_text,"
-    " stimulation, period_text, quote) VALUES (?,?,?,?,?,?,?,?)",
+    " stimulation, period_text, quote, event_date_text, count_stated)"
+    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+    "brady_status": "INSERT INTO brady_status (patient_key, doc_id, at, status, quote)"
+    " VALUES (?,?,?,?,?)",
+    "idfs_scores": "INSERT INTO idfs_scores (patient_key, doc_id, at, readiness, quality, quote)"
+    " VALUES (?,?,?,?,?,?)",
+    "feeding_orders": "INSERT INTO feeding_orders (patient_key, doc_id, at, cal_per_oz, milk,"
+    " fortifier, route, volume_ml, duration_min, ml_per_kg_day, interval_hours, quote)"
+    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    "intakes": "INSERT INTO intakes (patient_key, doc_id, at, total_ml, ml_per_kg, quote)"
+    " VALUES (?,?,?,?,?,?)",
     "note_events": "INSERT INTO note_events (patient_key, doc_id, at, category, needs_followup,"
     " quote) VALUES (?,?,?,?,?,?)",
     "resp_support": "INSERT INTO resp_support (patient_key, doc_id, at, mode, quote)"

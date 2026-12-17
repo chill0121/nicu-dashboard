@@ -11,11 +11,12 @@ import httpx
 
 from nicu.ai.client import error_kind
 from nicu.config import DEFAULT_DATA_DIR, Config, ConfigError, load_config
+from nicu.extract.reguard import reguard
 from nicu.extract.runner import STATUSES, ExtractionStats
 from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
 from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.locking import AlreadyRunning, file_lock
-from nicu.pipeline import PipelineResult, run_pipeline
+from nicu.pipeline import LOCK_NAME, PipelineResult, run_pipeline
 from nicu.secrets import TokenStore
 from nicu.store.db import connect
 from nicu.sync import run_sync
@@ -66,13 +67,19 @@ def _parser() -> argparse.ArgumentParser:
                           help="send at most N notes (never more than ai.max_notes_per_run)")
     pipeline.add_argument("--yes", action="store_true", help="send the notes (default: estimate)")
     derived = sub.add_parser("derived-report", help="counts-only report of the derived tables")
+    regd = sub.add_parser(
+        "reguard",
+        help="re-run the current quote guard on stored pre-guard facts (offline); counts only",
+    )
+    regd.add_argument("--patient", default=None)
     synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
     syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
     syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
     syn_load.add_argument("--data-dir", type=Path, required=True)
     syn_load.add_argument("--seed", type=int, default=1)
     syn_load.add_argument("--days", type=int, default=19)
-    for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived):
+    for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived,
+              regd):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -447,6 +454,32 @@ def _cmd_derived_report(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_reguard(cfg: Config, args) -> int:
+    """Offline: no API client, no key. Same lock as sync and pipeline."""
+    keys = _patient_keys(cfg, args)
+    if keys is None:
+        print("Unknown patient key.")
+        return 2
+    try:
+        with file_lock(cfg.data_dir / LOCK_NAME):
+            conn = connect(cfg.data_dir)
+            stats = reguard(conn, keys)
+    except AlreadyRunning:
+        print("Another sync or pipeline is already running.")
+        return 3
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Reguard failed ({_class_name(exc)}).")
+        return 1
+    print(f"rows_reguarded={stats.rows_reguarded}, no_raw={stats.no_raw}, "
+          f"invalid_raw={stats.invalid_raw}, changed_rows={stats.changed_rows}")
+    print("guard drops before: " + ", ".join(f"{k}={v}" for k, v in stats.drops_before.items()))
+    print("guard drops after: " + ", ".join(f"{k}={v}" for k, v in stats.drops_after.items()))
+    print("derived rows: " + (", ".join(f"{k}={v}" for k, v in stats.derived.items()) or "none"))
+    if stats.no_raw:
+        print(f"{stats.no_raw} rows have no pre-guard facts stored; they need re-extraction.")
+    return 0
+
+
 def _is_real_data_dir(path: Path) -> bool:
     """True when `path` is, or is inside, the real default data dir (symlinks resolved)."""
     real = Path(DEFAULT_DATA_DIR).expanduser().resolve()
@@ -498,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         "notes-report": _cmd_notes_report,
         "pipeline": _cmd_pipeline,
         "derived-report": _cmd_derived_report,
+        "reguard": _cmd_reguard,
     }
     return commands[args.command](cfg, args)
 

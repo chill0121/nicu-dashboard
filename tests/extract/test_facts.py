@@ -61,15 +61,19 @@ def test_rows_from_facts(conn):
     feed = p["feeds"][0]
     assert dump(conn, "feeds") == [{
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "volume_ml": 24.0,
-        "duration_min": 25.0, "route": "bottle", "milk": "fortified",
-        "idfs_text": feed["idfs_text"], "quote": feed["quote"],
+        "duration_min": 25.0, "route": "bottle", "milk": "fortified", "quote": feed["quote"],
     }]
     brady = p["brady_events"][0]
     assert dump(conn, "brady_events") == [{
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "count": 2,
         "time_text": brady["time_text"], "stimulation": "none",
         "period_text": brady["period_text"], "quote": brady["quote"],
+        "event_date_text": None, "count_stated": 1,
     }]
+    assert dump(conn, "brady_status") == [
+        {"patient_key": "twin_a", "doc_id": "d1", "at": AT, "status": "not_mentioned", "quote": None}
+    ]
+    assert dump(conn, "idfs_scores") == dump(conn, "feeding_orders") == dump(conn, "intakes") == []
     assert dump(conn, "note_events") == [{
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "category": "test_planned",
         "needs_followup": 1, "quote": p["events"][0]["quote"],
@@ -86,8 +90,66 @@ def test_rows_from_facts(conn):
     ]
     assert counts == {
         "feeds": 1, "brady_events": 1, "visits": 1, "note_events": 1, "resp_support": 1,
+        "idfs_scores": 0, "feeding_orders": 0, "intakes": 0, "brady_status": 1,
         "measurements": 2, "invalid_facts": 0, "skipped_no_time": 0, "stale_quote_skipped": 0,
     }
+
+
+V2_NOTE = (
+    "Twin A progress note. Current Diet: Maternal milk 24 Cals/oz; EBM; NG Tube; HMF; 32; "
+    "Infuse Over (min): 60 min; Special Instructions: none.\n"
+    "NG Day | 128(84.2)\nNG Night | 128(84.2)\n24 Hour Total | 256(168.4)\n"
+    "IDFS Readiness: 2\nIDFS Quality: 3\n"
+    "Apnea/Bradycardia: no events overnight. Had 1 B/D requiring gentle stim 3/14. "
+    "Continues to have occasional events, self-resolved."
+)
+
+
+def v2_payload():
+    return payload(
+        feeds=[], measurements=[], events=[], respiratory_support=None,
+        idfs=[{"readiness": 2, "quality": 3, "quote": "IDFS Readiness: 2 IDFS Quality: 3"}],
+        feeding_order={
+            "cal_per_oz": 24, "milk": "mother", "fortifier": "hmf", "route": "tube",
+            "volume_ml_per_feed": 32, "duration_min": 60, "ml_per_kg_day": None,
+            "interval_hours": None,
+            "quote": "Current Diet: Maternal milk 24 Cals/oz; EBM; NG Tube; HMF; 32; "
+                     "Infuse Over (min): 60 min"},
+        intakes=[{"total_ml_24h": 256, "ml_per_kg_24h": 168.4,
+                  "quote": "24 Hour Total | 256(168.4)"}],
+        brady_status="none_reported", brady_none_quote="Apnea/Bradycardia: no events overnight",
+        brady_events=[
+            {"count": 1, "count_stated": True, "time_text": None, "event_date_text": "3/14",
+             "period_text": None, "stimulation": "tactile",
+             "quote": "Had 1 B/D requiring gentle stim 3/14"},
+            {"count": None, "count_stated": False, "time_text": None, "event_date_text": None,
+             "period_text": None, "stimulation": "not_stated",
+             "quote": "Continues to have occasional events, self-resolved"},
+        ],
+    )
+
+
+def test_v2_tables_from_facts(conn):
+    add_note(conn, "d1", text=V2_NOTE)
+    add_facts(conn, "d1", v2_payload())
+    counts = rebuild_fact_tables(conn, "twin_a")
+    assert counts["stale_quote_skipped"] == 0
+    base = {"patient_key": "twin_a", "doc_id": "d1", "at": AT}
+    p = v2_payload()
+    assert dump(conn, "idfs_scores") == [{**base, "readiness": 2, "quality": 3,
+                                          "quote": p["idfs"][0]["quote"]}]
+    assert dump(conn, "feeding_orders") == [{
+        **base, "cal_per_oz": 24.0, "milk": "mother", "fortifier": "hmf", "route": "tube",
+        "volume_ml": 32.0, "duration_min": 60.0, "ml_per_kg_day": None, "interval_hours": None,
+        "quote": p["feeding_order"]["quote"]}]
+    assert dump(conn, "intakes") == [{**base, "total_ml": 256.0, "ml_per_kg": 168.4,
+                                      "quote": p["intakes"][0]["quote"]}]
+    assert dump(conn, "brady_status") == [{**base, "status": "none_reported",
+                                           "quote": "Apnea/Bradycardia: no events overnight"}]
+    rows = dump(conn, "brady_events")
+    assert [(r["count"], r["count_stated"], r["event_date_text"]) for r in rows] == [
+        (1, 1, "3/14"), (None, 0, None)]
+    assert dump(conn, "feeds") == []  # an order is never a feed
 
 
 def test_null_resp_support_and_empty_lists(conn):
@@ -95,7 +157,7 @@ def test_null_resp_support_and_empty_lists(conn):
     add_facts(conn, "d1", payload(feeds=[], brady_events=[], measurements=[], events=[],
                                   respiratory_support=None, author_role="nurse"))
     counts = rebuild_fact_tables(conn, "twin_a")
-    assert counts["visits"] == 1 and sum(counts.values()) == 1
+    assert counts["visits"] == counts["brady_status"] == 1 and sum(counts.values()) == 2
     assert dump(conn, "visits")[0]["role"] == "nurse"
 
 
@@ -230,7 +292,8 @@ def test_normalize_rebuild_keeps_note_rows(conn):
     rebuild_normalized(conn, "twin_a")  # empty raw store: clears notes and api rows only
     assert len(dump(conn, "measurements")) == 2
     for table in FACT_DERIVED:
-        assert dump(conn, table)
+        if table not in ("idfs_scores", "feeding_orders", "intakes"):  # none in this payload
+            assert dump(conn, table)
 
 
 def test_runner_output_feeds_rebuild(tmp_path):

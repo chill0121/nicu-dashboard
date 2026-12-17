@@ -131,7 +131,7 @@ def test_guard_accepts_weight_stated_in_kg():
 def test_guard_accepts_feed_without_numbers():
     facts = NoteFacts.model_validate(
         payload(feeds=[{"volume_ml": None, "duration_min": None, "route": "tube", "milk": "not_stated",
-                        "idfs_text": None, "quote": "remainder by NG tube"}])
+                        "quote": "remainder by NG tube"}])
     )
     _, drops = apply_guard(facts, NOTE)
     assert drops == {}
@@ -157,7 +157,6 @@ def test_grounded_text_fields_are_kept():
     facts = NoteFacts.model_validate(payload())
     kept, drops = apply_guard(facts, NOTE)
     assert drops == {}
-    assert kept.feeds[0].idfs_text == "IDFS readiness 2, quality 3"
     assert kept.brady_events[0].time_text == "02:15 and 04:40"
     assert kept.brady_events[0].period_text == "overnight"
 
@@ -168,56 +167,67 @@ def test_grounding_tolerates_formatting_but_not_partial_words():
                                "time_text": "02:15  AND\n04:40", "period_text": "night"}])
     )
     kept, drops = apply_guard(facts, NOTE)
-    # "night" is inside "overnight" only as part of a word: not grounded
-    assert kept.brady_events[0].time_text == "02:15  AND\n04:40"
-    assert kept.brady_events[0].period_text is None
-    assert drops == {"ungrounded_fields": 1}
+    # "night" is inside "overnight" only as part of a word: not grounded, so the row is
+    # dropped (an ungrounded period could move the count to another day)
+    assert kept.brady_events == [] and drops == {"brady_events": 1}
+    facts = NoteFacts.model_validate(
+        payload(brady_events=[{**payload()["brady_events"][0], "time_text": "02:15  AND\n04:40"}]))
+    kept, drops = apply_guard(facts, NOTE)
+    assert kept.brady_events[0].time_text == "02:15  AND\n04:40" and drops == {}
 
 
 def test_ungrounded_text_fields_are_nulled_and_counted_item_kept():
-    # each text is in the note but not inside the item's own quote, or not in the note at all
+    # time_text is in the note but not inside the item's own quote: nulled, row kept
     facts = NoteFacts.model_validate(
-        payload(
-            feeds=[{**payload()["feeds"][0], "idfs_text": "IDFS readiness 4, quality 1"}],
-            brady_events=[{**payload()["brady_events"][0], "time_text": "Respiratory: on nasal cannula",
-                           "period_text": "past 24 hours"}],
-        )
+        payload(brady_events=[{**payload()["brady_events"][0],
+                               "time_text": "Respiratory: on nasal cannula"}])
     )
     kept, drops = apply_guard(facts, NOTE)
     assert len(kept.feeds) == 1 and kept.feeds[0].volume_ml == 24
-    assert kept.feeds[0].idfs_text is None
     assert len(kept.brady_events) == 1 and kept.brady_events[0].count == 2
-    assert kept.brady_events[0].time_text is None and kept.brady_events[0].period_text is None
-    assert drops == {"ungrounded_fields": 3}
-    assert facts.feeds[0].idfs_text == "IDFS readiness 4, quality 1"  # input not mutated
+    assert kept.brady_events[0].time_text is None
+    assert kept.brady_events[0].period_text == "overnight"
+    assert drops == {"ungrounded_fields": 1}
+    assert facts.brady_events[0].time_text == "Respiratory: on nasal cannula"  # not mutated
+
+
+def test_ungrounded_date_or_period_drops_the_row():
+    for extra in ({"period_text": "past 24 hours"}, {"event_date_text": "on Friday"}):
+        facts = NoteFacts.model_validate(
+            payload(brady_events=[{**payload()["brady_events"][0], **extra}]))
+        kept, drops = apply_guard(facts, NOTE)
+        assert kept.brady_events == [] and drops == {"brady_events": 1}
 
 
 def test_empty_text_field_is_ungrounded():
-    facts = NoteFacts.model_validate(payload(feeds=[{**payload()["feeds"][0], "idfs_text": "  "}]))
+    facts = NoteFacts.model_validate(
+        payload(brady_events=[{**payload()["brady_events"][0], "event_date_text": "  "}]))
     kept, drops = apply_guard(facts, NOTE)
-    assert kept.feeds[0].idfs_text is None and drops == {"ungrounded_fields": 1}
+    assert kept.brady_events == [] and drops == {"brady_events": 1}
 
 
 def test_dropped_items_are_not_also_counted_as_ungrounded():
     facts = NoteFacts.model_validate(
-        payload(feeds=[{**payload()["feeds"][0], "quote": "fabricated feeding sentence", "idfs_text": "x"}])
+        payload(brady_events=[{**payload()["brady_events"][0], "quote": "fabricated brady sentence",
+                               "event_date_text": "x"}])
     )
     _, drops = apply_guard(facts, NOTE)
-    assert drops == {"feeds": 1}
+    assert drops == {"brady_events": 1}
 
 
 def test_ungrounded_text_never_reaches_counts_or_logs(caplog):
     caplog.set_level(logging.DEBUG)
     facts = NoteFacts.model_validate(
         payload(
-            feeds=[{**payload()["feeds"][0], "idfs_text": f"{NAME} {INJECTION}"}],
-            brady_events=[{**payload()["brady_events"][0], "time_text": NAME, "period_text": INJECTION}],
+            brady_events=[{**payload()["brady_events"][0], "time_text": NAME},
+                          {**payload()["brady_events"][0], "period_text": INJECTION,
+                           "event_date_text": f"{NAME} {INJECTION}", "quote": "Two bradycardia events overnight"}],
         )
     )
     kept, drops = apply_guard(facts, NOTE)
-    assert drops == {"ungrounded_fields": 3}
+    assert drops == {"ungrounded_fields": 1, "brady_events": 1}
     rendered = repr(drops) + str(drops) + repr(kept) + str(kept) + caplog.text
     for s in SENTINELS:
         assert s not in rendered
     assert caplog.records == []
-    assert all(s not in (kept.feeds[0].idfs_text or "") for s in SENTINELS)
+    assert all(s not in (kept.brady_events[0].event_date_text or "") for s in SENTINELS)

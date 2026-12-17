@@ -1,29 +1,45 @@
-"""Bradycardia tracker from extracted note facts (brady_events + visits).
+"""Bradycardia tracker from extracted note facts (brady_events, brady_status, visits).
 
 Conservative by design: this is a clinical number. Anything unclear shows as "not stated"
-(None), never as 0 and never as a guessed time.
+(None), never as 0 and never as a guessed time. The tracker is tagged SOURCE_NOTE.
 
 Notes: a note is a `visits` row (one per ok-extracted note) with a time at or before `now`.
-Only `visits` decides whether a day had notes; the `notes` table is never used, because a
-note without extraction yields no facts. Naive `now` or naive note times raise ValueError.
+Only `visits` decides which notes exist; brady rows and statuses of other doc_ids are
+ignored. Naive `now` or naive note times raise ValueError.
 
-Rows: a brady row with a NULL or negative count is ignored. A row whose period_text is
-non-null is "counted" only if the period is clearly at most 24 hours (see
-`period_is_short`); otherwise it is "excluded": it adds nothing to any count.
+Rows (brady_events). A row is an EVENT row when its count is >= 1 (a stated count) or
+when its count is NULL with count_stated false ("some, count not stated"). Other rows
+(count 0, negative, or NULL without count_stated false) are ignored.
+- Day attribution: a row with a parseable event_date_text (see parse_event_date) belongs
+  to that local date; a row without event_date_text belongs to the note's local day. A
+  row whose event_date_text is present but gives no usable date (unparseable, or more
+  than 60 days old) is UNDATABLE: it is ignored entirely (no count, no blocking, no
+  effect on the last event) and only counted in `undatable_rows`.
+- Copy-forward (physician notes): an undated row from a PHYSICIAN_ROLES note whose
+  normalized quote (quotenorm) equals that of an undated row from a physician note on an
+  earlier local day belongs to the first day the quote was seen (as if dated that day;
+  a clock time is placed on that day). Nurse and other notes are never suppressed.
+- A row whose period_text is non-null and not clearly at most 24 hours (period_is_short)
+  is EXCLUDED: it adds to no count; it blocks a 0 on the day it belongs to and hides the
+  last event (below).
 
-Counts:
-- One note (counted rows only): the larger of the biggest single row count and the sum,
-  over distinct stated event instants, of the max count at that instant. Rows restating
-  events (no time, or the same instant) are never added up.
-- A set of notes (one local day in the configured zone, or the last 24 hours, i.e. notes
-  written in [now - 24 h, now]): the MAX over notes with counted rows, never the sum.
-  Without counted rows: None if any excluded row exists; else 0 if a note from a role in
-  CHARTING_ROLES exists (those roles chart bradycardia, so silence there means none);
-  else None. Days without notes are None.
-- A note's events count toward the local day of the note, even when the stated event
-  time falls on the previous day.
+Counts per local day (and, the same way, for the last 24 hours):
+- Counted rows of one note on one day form a bucket. The bucket count is the larger of
+  its biggest single stated count and the sum, over distinct stated event instants, of
+  the max count at that instant (restatements never add up).
+- The day is "count" (the MAX over buckets, never the sum: copy-forward text repeated in
+  later notes dedupes) when any stated count belongs to it; else
+  "some_count_not_stated" (None) when an event row without a count belongs to it; else
+  "not_stated" (None) when an excluded event row blocks it; else
+  "none_reported" (0) when a note written that day has brady_status none_reported with a
+  non-empty quote (the guard verified it); else "not_stated" (None). A dated row from an
+  old note therefore never raises today's count.
+- The last 24 hours use rows of the notes written in [now - 24 h, now]: a row with a
+  known event instant counts only if that instant is in the window; a date-only row
+  (dated, no instant; this includes physician copy-forward rows) only if its date is
+  today's local date; other undated rows by their note's time.
 
-Event times (time_text -> instant), see parse_clock for the accepted text:
+Event times (time_text -> instant), see parse_clock for the accepted text. Undated rows:
 1. The clock time is placed on the note's local date.
 2. A local time that does not exist (spring-forward gap) or happens twice (fall-back hour)
    is ambiguous: no instant. No fallback to another day.
@@ -33,13 +49,22 @@ Event times (time_text -> instant), see parse_clock for the accepted text:
 5. If it is later than that, it is the same clock time on the previous local day (again
    subject to rule 2).
 6. An instant after `now` is treated as no instant.
+Dated rows place the clock time on the stated date; an instant after the note's time,
+after `now`, or in a DST gap/fold has no instant.
 
-Last event: a note's latest event is the max of its stated instants, and is unknown when
-the note has events and any of these holds: no stated instant; a counted row with
-non-null time_text that yields no instant (a different event at an unknown time); a
-row with NULL time_text whose count exceeds the note's timed events (so it is not just a
-restatement); an excluded row with events. The overall last event is the latest known
-note-level time, unless a note with events at unknown times was written after it.
+Last event (last_event_at, shown as an hours text): the latest known instant, hidden
+(None) when an event row without a known instant might be later:
+- an undated row (no time, unusable time, or excluded) in a note written at or
+  after that instant, unless it is a plain restatement (a stated count, no time_text, at
+  most the note's own timed events, in the note that holds those instants);
+- a dated row without a known instant on a later date, or on the same date unless its
+  stated count is at most the timed events known on that date;
+- a dated excluded row on that date or later.
+last_event_date: the latest date any counted event row belongs to (never later than
+today, since dates are never after their note), or None when an excluded event row is in
+a note of a later day.
+since_last_text: the hours text when last_event_at is known; else "last recorded today",
+"last recorded yesterday" or "last recorded N days ago" from last_event_date.
 """
 
 import re
@@ -48,6 +73,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import today as local_today
 from nicu.derive.visits import NAIVE_NOTE_TIME, NAIVE_NOW, aware_utc, note_instant
 
@@ -55,10 +81,21 @@ AFTER_NOTE_SLACK = timedelta(hours=2)
 STRIP_DAYS = 7
 WINDOW = timedelta(hours=24)
 
-# Roles whose notes chart bradycardia: a note from them without brady rows means none.
-CHARTING_ROLES = frozenset(
-    {"physician_neonatology", "physician_other", "nurse", "respiratory_therapy"}
-)
+SOURCE_NOTE = "from notes, may be incomplete"
+MAX_EVENT_DATE_AGE_DAYS = 60
+NONE_REPORTED = "none_reported"
+# Copy-forward suppression (fix round I6) applies to rows from these roles only.
+PHYSICIAN_ROLES = frozenset({"physician_neonatology", "physician_other"})
+
+# Day flags (day_flags_7d values).
+FLAG_COUNT = "count"
+FLAG_SOME = "some_count_not_stated"
+FLAG_NONE = "none_reported"
+FLAG_NOT_STATED = "not_stated"
+DAY_FLAGS = (FLAG_COUNT, FLAG_SOME, FLAG_NONE, FLAG_NOT_STATED)
+TEXT_SOME = "events noted, count not stated"
+TEXT_NONE = "none reported"
+TEXT_NOT_STATED = "not stated"
 
 # period_text vocabulary for "clearly at most 24 hours" (all other periods are excluded).
 SHORT_PERIOD_PHRASES = frozenset(
@@ -79,6 +116,25 @@ _RE_24_PLAIN_SUFFIX = re.compile(rf"{_PREFIX}([01][0-9]|2[0-3])([0-5][0-9]){_SUF
 _RE_12 = re.compile(rf"{_PREFIX}([0-9]{{1,2}})(?::([0-5][0-9]))?\s*([ap])\.?\s*m\.?")
 
 
+_MONTHS = {
+    m: i + 1
+    for i, names in enumerate(
+        ("jan january", "feb february", "mar march", "apr april", "may", "jun june",
+         "jul july", "aug august", "sep sept september", "oct october", "nov november",
+         "dec december")
+    )
+    for m in names.split()
+}  # fmt: skip
+# Dates are searched anywhere in the text ("12/13 at 0300", "Monday 12/14", "12.13").
+_RE_DATE_NUM = re.compile(
+    r"(?<![0-9/.\-])([0-9]{1,2})([/.\-])([0-9]{1,2})(?:\2([0-9]{4}|[0-9]{2}))?(?![0-9])",
+    re.ASCII,
+)
+_RE_DATE_NAME = re.compile(
+    r"\b([a-z]+)\.?\s+([0-9]{1,2})(?:st|nd|rd|th)?\b(?:,?\s+([0-9]{4})\b)?", re.ASCII
+)
+
+
 @dataclass(frozen=True)
 class BradyTracker:
     today_count: int | None
@@ -88,6 +144,12 @@ class BradyTracker:
     strip_7d: list[tuple[date, int | None]]
     time_stated: bool
     latest_note_at: str | None
+    day_flags_7d: dict[date, str] = field(default_factory=dict)
+    today_text: str = TEXT_NOT_STATED
+    last_24h_text: str = TEXT_NOT_STATED
+    last_event_date: date | None = None
+    source: str = SOURCE_NOTE
+    undatable_rows: int = 0  # event rows whose event_date_text gave no usable date
 
 
 def parse_clock(text: str | None) -> tuple[int, int] | None:
@@ -119,6 +181,47 @@ def parse_clock(text: str | None) -> tuple[int, int] | None:
     return None
 
 
+def _resolve(month: int, day: int, year: str | None, note_day: date) -> date | None:
+    if year is not None:
+        years = [int(year) + (2000 if len(year) == 2 else 0)]
+    else:
+        years = [note_day.year, note_day.year - 1]
+    for y in years:
+        try:
+            cand = date(y, month, day)
+        except ValueError:
+            continue
+        if cand <= note_day:
+            if (note_day - cand).days > MAX_EVENT_DATE_AGE_DAYS:
+                return None
+            return cand
+    return None
+
+
+def parse_event_date(text: str | None, note_day: date) -> date | None:
+    """The local date an event_date_text names, relative to the note's local date.
+
+    The date is searched anywhere in the text (case-insensitive, ASCII digits): "MM/DD",
+    "MM-DD" or "MM.DD", optionally with a 2- or 4-digit year, and "Dec 13" / "December
+    13th" / "Dec. 13, 2026". Without a year the note's year is used, or the previous year
+    when the date would fall after the note's date. None when the text names no date or
+    two different dates, or the date is not real, after the note's date (explicit
+    year) or more than MAX_EVENT_DATE_AGE_DAYS before it.
+    """
+    if not text:
+        return None
+    s = " ".join(text.lower().split())
+    found: set[date | None] = set()
+    for m in _RE_DATE_NUM.finditer(s):
+        found.add(_resolve(int(m.group(1)), int(m.group(3)), m.group(4), note_day))
+    for m in _RE_DATE_NAME.finditer(s):
+        if m.group(1) in _MONTHS:
+            found.add(_resolve(_MONTHS[m.group(1)], int(m.group(2)), m.group(3), note_day))
+    if len(found) != 1:
+        return None
+    return found.pop()
+
+
 def period_is_short(text: str) -> bool:
     """True only if period_text clearly covers at most 24 hours."""
     s = " ".join(text.lower().split()).rstrip(".")
@@ -148,6 +251,15 @@ def _local_instant(day: date, hm: tuple[int, int], zone: ZoneInfo) -> datetime |
     return first.astimezone(UTC)
 
 
+def _dated_time(time_text, day: date, written: datetime, tz: str) -> datetime | None:
+    """A clock time placed on a stated date: no instant if after the note or DST-ambiguous."""
+    hm = parse_clock(time_text)
+    if hm is None:
+        return None
+    cand = _local_instant(day, hm, ZoneInfo(tz))
+    return cand if cand is not None and cand <= written else None
+
+
 def event_time(time_text: str | None, written: datetime, tz: str) -> datetime | None:
     """Event instant from time_text and the note's time (rules in the module docstring)."""
     written = aware_utc(written, NAIVE_NOTE_TIME)
@@ -170,113 +282,241 @@ def event_time(time_text: str | None, written: datetime, tz: str) -> datetime | 
 class _Note:
     written: datetime
     raw_at: str
-    role: str | None
-    counted: bool = False  # has a counted row
-    excluded: bool = False  # has an excluded row
-    excluded_events: bool = False  # an excluded row reports events
+    day: date
+    role: str | None = None
+    none_reported: bool = False
+
+
+@dataclass
+class _Row:
+    note: _Note
+    count: int | None  # None: some events, count not stated
+    day: date  # attributed local date
+    dated: bool  # belongs to a stated date (parsed, or a physician copy-forward)
+    excluded: bool  # period not clearly at most 24 hours
+    time_text: str | None
+    at: datetime | None  # known event instant
+    quote: str = ""  # normalized
+
+    @property
+    def has_time(self) -> bool:
+        return self.time_text is not None
+
+
+@dataclass
+class _Bucket:
     max_row: int = 0
     timed: dict[datetime, int] = field(default_factory=dict)
-    restate_max: int = 0  # counted rows with NULL time_text
-    unknown_time: bool = False  # counted row with events, stated time, no instant
 
     @property
     def count(self) -> int:
         return max(self.max_row, sum(self.timed.values()))
 
-    def last_event(self) -> tuple[bool, datetime | None]:
-        """(has events, latest event time if known)."""
-        has_events = (self.counted and self.count > 0) or self.excluded_events
-        if not has_events:
-            return False, None
-        if (
-            not self.timed
-            or self.unknown_time
-            or self.excluded_events
-            or self.restate_max > sum(self.timed.values())
-        ):
-            return True, None
-        return True, max(self.timed)
 
-
-def _aggregate(notes: list[_Note]) -> int | None:
-    counted = [n.count for n in notes if n.counted]
-    if counted:
-        return max(counted)
-    if any(n.excluded for n in notes):
-        return None
-    if any(n.role in CHARTING_ROLES for n in notes):
-        return 0
-    return None
-
-
-def _load_notes(conn: sqlite3.Connection, key: str, now: datetime) -> dict[str, _Note]:
+def _load_notes(conn: sqlite3.Connection, key: str, now: datetime, zone: ZoneInfo) -> dict[str, _Note]:
     notes: dict[str, _Note] = {}
     for doc_id, at, role in conn.execute(
         "SELECT doc_id, at, role FROM visits WHERE patient_key=? AND at IS NOT NULL", (key,)
     ):
         written = note_instant(at)
         if written <= now and (doc_id not in notes or written > notes[doc_id].written):
-            notes[doc_id] = _Note(written, at, role)
+            notes[doc_id] = _Note(written, at, written.astimezone(zone).date(), role)
+    for doc_id, status, quote in conn.execute(
+        "SELECT doc_id, status, quote FROM brady_status WHERE patient_key=?", (key,)
+    ):
+        n = notes.get(doc_id)
+        if n is not None and status == NONE_REPORTED and isinstance(quote, str) and quote.strip():
+            n.none_reported = True
     return notes
 
 
-def _add_row(note: _Note, count: int, time_text, period_text, tz: str, now: datetime) -> None:
-    if period_text is not None and not period_is_short(period_text):
-        note.excluded = True
-        note.excluded_events = note.excluded_events or count > 0
-        return
-    note.counted = True
-    note.max_row = max(note.max_row, count)
-    if count == 0:
-        return
-    if time_text is None:
-        note.restate_max = max(note.restate_max, count)
-        return
-    at = event_time(time_text, note.written, tz)
-    if at is None or at > now:
-        note.unknown_time = True
-    else:
-        note.timed[at] = max(note.timed.get(at, 0), count)
+def _instant_for(r: "_Row", tz: str, now: datetime) -> datetime | None:
+    if r.excluded or r.time_text is None:
+        return None
+    at = (_dated_time(r.time_text, r.day, r.note.written, tz) if r.dated
+          else event_time(r.time_text, r.note.written, tz))  # fmt: skip
+    return at if at is not None and at <= now else None
+
+
+def _load_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime) -> tuple[list[_Row], int]:
+    rows, undatable = [], 0
+    for doc_id, count, stated, time_text, date_text, period_text, quote in conn.execute(
+        "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote"
+        " FROM brady_events WHERE patient_key=?",
+        (key,),
+    ):
+        note = notes.get(doc_id)
+        if note is None:
+            continue
+        if count is None:
+            if stated is None or stated:
+                continue
+        elif count < 1:
+            continue
+        dated = date_text is not None
+        day = parse_event_date(date_text, note.day) if dated else note.day
+        if day is None:
+            undatable += 1
+            continue
+        excluded = period_text is not None and not period_is_short(period_text)
+        r = _Row(note, count, day, dated, excluded, time_text, None, normalize_quote(quote))
+        rows.append(r)
+    _copy_forward(rows)
+    for r in rows:
+        r.at = _instant_for(r, tz, now)
+    return rows, undatable
+
+
+def _copy_forward(rows: list[_Row]) -> None:
+    """Undated physician rows repeating an earlier day's physician quote: first day wins."""
+    first: dict[str, date] = {}
+    md = [r for r in rows if not r.dated and r.quote and r.note.role in PHYSICIAN_ROLES]
+    for r in md:
+        if r.quote not in first or r.note.day < first[r.quote]:
+            first[r.quote] = r.note.day
+    for r in md:
+        if r.note.day > first[r.quote]:
+            r.day, r.dated = first[r.quote], True
+
+
+def _counted(r: _Row) -> bool:
+    return not r.excluded
+
+
+def _flag(rows: list[_Row], notes: list[_Note]) -> tuple[str, int | None]:
+    """Day flag and count for rows belonging to one period and the notes written in it."""
+    buckets: dict[int, _Bucket] = {}
+    some = blocked = False
+    for r in rows:
+        if not _counted(r):
+            blocked = True
+            continue
+        if r.count is None:
+            some = True
+            continue
+        b = buckets.setdefault(id(r.note), _Bucket())
+        b.max_row = max(b.max_row, r.count)
+        if r.at is not None:
+            b.timed[r.at] = max(b.timed.get(r.at, 0), r.count)
+    if buckets:
+        return FLAG_COUNT, max(b.count for b in buckets.values())
+    if some:
+        return FLAG_SOME, None
+    if not blocked and any(n.none_reported for n in notes):
+        return FLAG_NONE, 0
+    return FLAG_NOT_STATED, None
+
+
+def _text(flag: str, count: int | None) -> str:
+    if flag == FLAG_COUNT:
+        return f"{count} event" + ("" if count == 1 else "s")
+    return {FLAG_SOME: TEXT_SOME, FLAG_NONE: TEXT_NONE}.get(flag, TEXT_NOT_STATED)
+
+
+def _last_event_at(rows: list[_Row], zone: ZoneInfo) -> datetime | None:
+    timed = [r for r in rows if r.at is not None]
+    if not timed:
+        return None
+    last = max(r.at for r in timed)
+    last_day = last.astimezone(zone).date()
+    note_timed: dict[int, dict[datetime, int]] = {}
+    day_timed: dict[date, dict[datetime, int]] = {}
+    for r in timed:
+        for d, k in ((note_timed, id(r.note)), (day_timed, r.at.astimezone(zone).date())):
+            slot = d.setdefault(k, {})
+            slot[r.at] = max(slot.get(r.at, 0), r.count or 0)
+    for r in rows:
+        if r.at is not None:
+            continue
+        if r.dated:
+            if r.day > last_day:
+                return None
+            if r.day == last_day and (
+                r.excluded or r.count is None or r.has_time
+                or r.count > sum(day_timed.get(r.day, {}).values())
+            ):
+                return None
+            continue
+        if r.note.written < last:
+            continue
+        mine = note_timed.get(id(r.note))
+        restatement = (
+            mine is not None and not r.excluded and r.day is not None and not r.has_time
+            and r.count is not None and r.count <= sum(mine.values())
+        )  # fmt: skip
+        if not restatement:
+            return None
+    return last
+
+
+def _last_event_date(rows: list[_Row]) -> date | None:
+    known = [r.day for r in rows if _counted(r)]
+    if not known:
+        return None
+    last = max(known)
+    if any(not _counted(r) and r.note.day > last for r in rows):
+        return None
+    return last
+
+
+def _since(now: datetime, last_at: datetime | None, last_day: date | None, today: date):
+    if last_at is not None:
+        return since_text(now - last_at)
+    if last_day is None:
+        return None
+    n = (today - last_day).days
+    if n == 0:
+        return "last recorded today"
+    if n == 1:
+        return "last recorded yesterday"
+    return f"last recorded {n} days ago"
 
 
 def tracker(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> BradyTracker:
     now = aware_utc(now, NAIVE_NOW)
-    notes = _load_notes(conn, key, now)
-    for doc_id, count, time_text, period_text in conn.execute(
-        "SELECT doc_id, count, time_text, period_text FROM brady_events WHERE patient_key=?",
-        (key,),
-    ):
-        note = notes.get(doc_id)
-        if note is not None and count is not None and count >= 0:
-            _add_row(note, count, time_text, period_text, tz, now)
-
     zone = ZoneInfo(tz)
-    by_day: dict[date, list[_Note]] = {}
-    for n in notes.values():
-        by_day.setdefault(n.written.astimezone(zone).date(), []).append(n)
+    notes = _load_notes(conn, key, now, zone)
+    rows, undatable = _load_rows(conn, key, notes, tz, now)
     today = local_today(now, tz)
+
     days = [today - timedelta(days=STRIP_DAYS - 1 - i) for i in range(STRIP_DAYS)]
-    strip = [(d, _aggregate(by_day.get(d, []))) for d in days]
-    window = [n for n in notes.values() if n.written >= now - WINDOW]
-
-    last: datetime | None = None
-    unknown_after: list[datetime] = []
+    rows_by_day: dict[date, list[_Row]] = {}
+    for r in rows:
+        rows_by_day.setdefault(r.day, []).append(r)
+    notes_by_day: dict[date, list[_Note]] = {}
     for n in notes.values():
-        has_events, at = n.last_event()
-        if at is not None:
-            last = at if last is None else max(last, at)
-        elif has_events:
-            unknown_after.append(n.written)
-    if last is not None and any(w > last for w in unknown_after):
-        last = None
+        notes_by_day.setdefault(n.day, []).append(n)
+    flags = {d: _flag(rows_by_day.get(d, []), notes_by_day.get(d, [])) for d in days}
 
+    start = now - WINDOW
+    w_notes = [n for n in notes.values() if n.written >= start]
+    w_ids = {id(n) for n in w_notes}
+
+    def in_window(r: _Row) -> bool:
+        if id(r.note) not in w_ids:
+            return False
+        if r.at is not None:
+            return r.at >= start
+        return r.day == today if r.dated else True
+
+    w_rows = [r for r in rows if in_window(r)]
+    w_flag, w_count = _flag(w_rows, w_notes)
+
+    last_at = _last_event_at(rows, zone)
+    last_day = _last_event_date(rows)
+    t_flag, t_count = flags[today]
     latest = max(notes.values(), key=lambda n: n.written, default=None)
     return BradyTracker(
-        today_count=strip[-1][1],
-        last_24h_count=_aggregate(window),
-        last_event_at=last,
-        since_last_text=since_text(now - last) if last is not None else None,
-        strip_7d=strip,
-        time_stated=last is not None,
+        today_count=t_count,
+        last_24h_count=w_count,
+        last_event_at=last_at,
+        since_last_text=_since(now, last_at, last_day, today),
+        strip_7d=[(d, flags[d][1]) for d in days],
+        time_stated=last_at is not None,
         latest_note_at=latest.raw_at if latest else None,
+        day_flags_7d={d: flags[d][0] for d in days},
+        today_text=_text(t_flag, t_count),
+        last_24h_text=_text(w_flag, w_count),
+        last_event_date=last_day,
+        undatable_rows=undatable,
     )

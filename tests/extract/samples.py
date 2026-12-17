@@ -25,7 +25,6 @@ def payload(**overrides) -> dict:
                 "duration_min": 25,
                 "route": "bottle",
                 "milk": "fortified",
-                "idfs_text": "IDFS readiness 2, quality 3",
                 "quote": (
                     "24 mL of fortified maternal milk by bottle over 25 min, "
                     "remainder by NG tube. IDFS readiness 2, quality 3"

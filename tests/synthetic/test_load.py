@@ -66,7 +66,10 @@ def test_brady_not_stated_day_and_no_events_day(loaded):
     days = {}
     for r in conn.execute("SELECT doc_id, at, role FROM visits WHERE patient_key='twin_a'"):
         days.setdefault(local_day(r["at"], TZ), []).append((r["doc_id"], r["role"]))
-    brady_docs = {r[0] for r in conn.execute("SELECT doc_id FROM brady_events WHERE patient_key='twin_a'")}
+    # Dated rows are copy-forward lines naming an earlier event day (task 14b), so only
+    # undated rows say something about the note's own day.
+    brady_docs = {r[0] for r in conn.execute(
+        "SELECT doc_id FROM brady_events WHERE patient_key='twin_a' AND event_date_text IS NULL")}
     only_noncharting = [
         d for d, items in days.items()
         if all(role not in ("physician_neonatology", "nurse") for _, role in items)
@@ -78,6 +81,12 @@ def test_brady_not_stated_day_and_no_events_day(loaded):
         if any(role == "nurse" for _, role in items) and not any(doc in brady_docs for doc, _ in items)
     ]
     assert no_events
+    dated = conn.execute(
+        "SELECT b.event_date_text, v.at FROM brady_events b JOIN visits v USING (patient_key, doc_id)"
+        " WHERE b.patient_key='twin_a' AND b.event_date_text IS NOT NULL"
+    ).fetchall()
+    own_day = [text == f"{local_day(at, TZ).month}/{local_day(at, TZ).day}" for text, at in dated]
+    assert any(own_day) and not all(own_day)  # copied forward into later days' notes
 
 
 def test_derive_followups_cover_lab_note_and_weight(loaded):

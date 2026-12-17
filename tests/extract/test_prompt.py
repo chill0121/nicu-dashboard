@@ -59,8 +59,11 @@ def test_system_prompt_requires_verbatim_quotes_and_bounds_lists():
     assert "verbatim" in lowered
     assert "at most" in lowered
     for field in ("feeds", "brady_events", "measurements", "respiratory_support", "events",
-                  "author_role", "idfs_text"):
+                  "author_role", "idfs", "feeding_order", "intakes", "brady_status",
+                  "brady_none_quote", "count_stated", "event_date_text", "time_text",
+                  "period_text"):
         assert field in SYSTEM_PROMPT
+    assert "idfs_text" not in SYSTEM_PROMPT
 
 
 def test_real_sdk_accepts_request_and_sends_expected_body():
@@ -103,9 +106,56 @@ def test_i3_prompt_absence_of_events_gives_no_item():
 
 @pytest.mark.parametrize(
     "phrase",
-    ["birth weight", "weight gain", "goal", "ml/kg/day", "ordered or planned", "lb or oz",
-     "taken or measured at the time of the note"],
+    ["birth weight", "weight change", "goal", "taken or measured at the time of the note",
+     "only in lb or oz"],
 )
 def test_i4_prompt_excludes_non_current_values(phrase):
     lowered = " ".join(SYSTEM_PROMPT.lower().split())
     assert phrase in lowered
+
+
+def _lowered():
+    return " ".join(SYSTEM_PROMPT.lower().split())
+
+
+def test_prompt_version_is_v2():
+    from nicu.extract.schema import PROMPT_VERSION
+
+    assert PROMPT_VERSION == "facts-v2"
+
+
+@pytest.mark.parametrize("phrase", [
+    # weights
+    "metric number", "gained", "weight change",
+    # feeds vs orders
+    "feeding_order", "ordered", "never put an order in feeds", "infuse over (min)",
+    "pump feeding", "not_stated unless the quote names the route",
+    # IDFS and intake
+    "readiness 1 to 5", "quality 1 to 4", "24 hour total", "the quote may span lines",
+    # brady
+    "a/b/d", "abd", "b/d", "stim event", "apneic event", "desat", "self-resolved",
+    "none_reported", "not_mentioned", "count_stated", "occasional",
+    "event_date_text", "clock times only", "only a time span", "never context",
+    # follow-ups
+    "needs_followup", "future-dated or scheduled", "explicitly pending", "never for completed",
+    "monitor", "medication lists", "problem-list", "family logistics",
+])
+def test_v2_prompt_rules(phrase):
+    assert phrase in _lowered()
+
+
+def test_v2_prompt_glossary_and_brady_none_rule():
+    lowered = _lowered()
+    assert "same kind of event" in lowered
+    assert "no brady_events item" in lowered and "never a count of 0" in lowered
+
+
+@pytest.mark.parametrize("phrase", [
+    "copied exactly from the quote",  # event_date_text / period_text verbatim (review C1)
+    "count_stated true only when the quote states the number",  # I2
+    "right after its own \"idfs readiness\" or \"idfs quality\" label",  # I3
+    "the quote is that one row",  # I4
+    "never a birth weight, dosing weight",  # I5
+])
+def test_fix1_prompt_rules(phrase):
+    assert phrase in _lowered()

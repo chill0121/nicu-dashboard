@@ -10,7 +10,7 @@ def test_note_text_from_html_binary(conn):
     put(conn, "twin_a", binary("b1", "<p>Fed  well</p><p>no\n events</p>"))
     [n] = notes_from_raw(conn, "twin_a")
     assert n["doc_id"] == "d1"
-    assert n["text"] == "Fed well no events"
+    assert n["text"] == "Fed well\nno events"
     assert n["status"] == "ok"
     assert n["doc_version"] == content_hash(d)
     assert n["written_at"] == "2026-01-02T04:00:00Z"

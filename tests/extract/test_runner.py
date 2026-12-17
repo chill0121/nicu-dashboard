@@ -16,6 +16,7 @@ from nicu.ai.client import ApiKey, make_anthropic_client
 from nicu.config import AiConfig
 from nicu.extract import runner
 from nicu.extract.prompt import SYSTEM_PROMPT
+from nicu.extract.quotes import GuardResult
 from nicu.extract.runner import (
     GUARD_KEYS,
     MAX_NOTE_CHARS,
@@ -422,7 +423,7 @@ def test_interrupt_while_recording_keeps_the_result(tmp_path, monkeypatch):
     conn = connect(tmp_path)
     for i in range(10):
         add_note(conn, f"n{i}")
-    real_guard = runner.apply_guard
+    real_guard = runner.guard_details
     hits = {"n": 0}
 
     def guard(facts, text):
@@ -431,7 +432,7 @@ def test_interrupt_while_recording_keeps_the_result(tmp_path, monkeypatch):
             raise KeyboardInterrupt
         return real_guard(facts, text)
 
-    monkeypatch.setattr(runner, "apply_guard", guard)
+    monkeypatch.setattr(runner, "guard_details", guard)
     client = FakeClient(lambda kw: (time.sleep(0.01), ok_response())[1])
     stats = ExtractionStats()
     with pytest.raises(KeyboardInterrupt):
@@ -506,10 +507,18 @@ def test_guard_is_applied_before_storing_and_counts_are_in_stats(tmp_path):
 def test_guard_drop_keys_are_fixed(monkeypatch, tmp_path):
     conn = connect(tmp_path)
     add_note(conn, "n1")
-    monkeypatch.setattr(runner, "apply_guard", lambda facts, text: (facts, {NAME: 2, "feeds": 1}))
+    real = runner.guard_details
+
+    def odd(facts, text):
+        r = real(facts, text)
+        return GuardResult(r.facts, {NAME: 2, "feeds": 1}, r.reasons, r.ungrounded_by_field)
+
+    monkeypatch.setattr(runner, "guard_details", odd)
     stats = run(conn, FakeClient(lambda kw: ok_response()))
     assert set(stats.guard_drops) == set(GUARD_KEYS)
     assert stats.guard_drops["other"] == 2 and stats.guard_drops["feeds"] == 1
+    stored = json.loads(rows(conn)["n1"]["guard_json"])
+    assert NAME not in json.dumps(stored) and stored["other"] == 2
 
 
 # --- privacy ----------------------------------------------------------------------
@@ -538,10 +547,45 @@ def test_sentinels_never_leave_facts_json(tmp_path, capsys):
         assert s not in rendered
     for r in rows(conn).values():
         for col, value in r.items():
-            if col != "facts_json":
+            if col not in ("facts_json", "raw_json"):
                 for s in (*SENTINELS, MODEL_ONLY):
                     assert s not in str(value)
         assert MODEL_ONLY not in str(r["facts_json"])
+    # raw_json (local only, like facts_json) keeps the pre-guard output of the ok row only
+    stored = rows(conn)
+    assert MODEL_ONLY in stored["n0"]["raw_json"]
+    assert all(stored[d]["raw_json"] is None for d in ("n1", "n2", "n3"))
+
+
+# --- pre-guard facts (task 13) ----------------------------------------------------
+def test_raw_json_keeps_pre_guard_facts_and_facts_json_only_guarded(tmp_path):
+    conn = connect(tmp_path)
+    add_note(conn, "n1")
+    bad_measure = {"kind": "weight_g", "value": 999, "quote": f"Weight today 999 g {MODEL_ONLY}"}
+    out = payload(measurements=[*payload()["measurements"], bad_measure])
+    run(conn, FakeClient(lambda kw: response(payload=out)))
+    r = rows(conn)["n1"]
+    raw = json.loads(r["raw_json"])
+    assert len(raw["measurements"]) == 3 and MODEL_ONLY in r["raw_json"]
+    assert raw["measurements"][2]["value"] == 999
+    assert len(json.loads(r["facts_json"])["measurements"]) == 2
+    guard = json.loads(r["guard_json"])
+    assert guard["measurements"] == 1
+    assert guard["reasons"]["measurements"]["quote_not_in_note"] == 1
+    assert set(guard["ungrounded_by_field"]) == {"time_text", "event_date_text", "period_text",
+                                                 "route", "count"}
+    for key in GUARD_KEYS:
+        assert type(guard[key]) is int
+
+
+def test_raw_json_is_null_for_failed_rows_and_replaced_on_retry(tmp_path):
+    conn = connect(tmp_path)
+    add_note(conn, "n1")
+    run(conn, FakeClient(lambda kw: response(text="not json")))
+    assert rows(conn)["n1"]["status"] == "invalid" and rows(conn)["n1"]["raw_json"] is None
+    run(conn, ok_client())
+    r = rows(conn)["n1"]
+    assert r["status"] == "ok" and json.loads(r["raw_json"])["author_role"] == "physician_neonatology"
 
 
 def test_stats_is_counts_only():
@@ -588,14 +632,16 @@ def test_guard_drops_are_stored_per_row_with_fixed_keys(tmp_path, monkeypatch):
     conn = connect(tmp_path)
     add_note(conn, "n1")
     add_note(conn, "n2", text=f"{NOTE} second")
-    monkeypatch.setattr(runner, "apply_guard", lambda facts, text: (facts, {NAME: 2, "feeds": 1}))
+    real = runner.guard_details
+    monkeypatch.setattr(runner, "guard_details", lambda facts, text: GuardResult(
+        facts, {NAME: 2, "feeds": 1}, real(facts, text).reasons, real(facts, text).ungrounded_by_field))
     seq = iter([ok_response(), response(stop_reason="refusal", text="")])
     run(conn, FakeClient(lambda kw: next(seq)), workers=1)
     stored = {k: r["guard_json"] for k, r in rows(conn).items()}
     ok_doc = next(k for k, r in rows(conn).items() if r["status"] == "ok")
     other = next(k for k in stored if k != ok_doc)
     drops = json.loads(stored[ok_doc])
-    assert set(drops) == set(GUARD_KEYS)
+    assert set(drops) == {*GUARD_KEYS, "reasons", "ungrounded_by_field"}
     assert drops["other"] == 2 and drops["feeds"] == 1
     assert NAME not in stored[ok_doc]
     assert stored[other] is None  # no facts, no guard
@@ -715,3 +761,9 @@ def test_other_4xx_errors_do_not_stop_the_run(tmp_path):
     client = FakeClient(lambda kw: bad_request())
     stats = run(conn, client, workers=1)
     assert len(client.messages.calls) == 3 and stats.auth_failed is None
+
+
+def test_v2_guard_keys_are_fixed():
+    assert GUARD_KEYS == ("feeds", "brady_events", "measurements", "events", "idfs", "intakes",
+                          "respiratory_support", "feeding_order", "brady_status",
+                          "ungrounded_fields", "duplicates", "other")

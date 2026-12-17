@@ -16,11 +16,11 @@ from nicu.extract.schema import (
 
 from .samples import INJECTION, NAME, NOTE, SENTINELS, payload
 
-FREE_TEXT_FIELDS = {"quote", "idfs_text", "time_text", "period_text"}
+FREE_TEXT_FIELDS = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote"}
 
 
 def test_prompt_version():
-    assert PROMPT_VERSION == "facts-v1"
+    assert PROMPT_VERSION == "facts-v2"
 
 
 def test_validates_canned_example():
@@ -36,7 +36,7 @@ def test_validates_canned_example():
 def test_nullable_values_and_empty_lists():
     facts = NoteFacts.model_validate(
         payload(feeds=[{"volume_ml": None, "duration_min": None, "route": "not_stated",
-                        "milk": "not_stated", "idfs_text": None, "quote": "feeding plan unchanged"}],
+                        "milk": "not_stated", "quote": "feeding plan unchanged"}],
                 brady_events=[], measurements=[], events=[], respiratory_support=None)
     )
     assert facts.feeds[0].volume_ml is None and facts.respiratory_support is None
@@ -115,10 +115,70 @@ def test_schema_holds_only_fixed_vocabulary():
                 assert " " not in node, node
 
 
-def test_schema_is_accepted_by_transform_schema():
-    assert anthropic.transform_schema(NoteFacts) == OUTPUT_SCHEMA
+def test_schema_is_transform_schema_with_every_field_required():
+    expected = anthropic.transform_schema(NoteFacts)
+    for _, node in _walk(expected):
+        if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+            node["required"] = list(node["properties"])
+            for prop in node["properties"].values():
+                prop.pop("description", None)  # pydantic defaults ("{default: ...}")
+    assert OUTPUT_SCHEMA == expected
     assert OUTPUT_SCHEMA["type"] == "object"
-    assert set(OUTPUT_SCHEMA["properties"]) == set(payload())
+    v2 = {"idfs", "feeding_order", "intakes", "brady_status", "brady_none_quote"}
+    assert set(OUTPUT_SCHEMA["properties"]) == set(payload()) | v2
+    objects = [n for _, n in _walk(OUTPUT_SCHEMA) if isinstance(n, dict) and "properties" in n]
+    assert len(objects) >= 9
+    for node in objects:
+        assert node["required"] == list(node["properties"])
+        assert node.get("additionalProperties") is False
+
+
+def test_v2_fields_in_schema():
+    props = OUTPUT_SCHEMA["properties"]
+    assert {"idfs", "feeding_order", "intakes", "brady_status", "brady_none_quote"} <= set(props)
+    assert props["brady_status"]["enum"] == ["events", "none_reported", "not_mentioned"]
+    defs = OUTPUT_SCHEMA["$defs"]
+    assert set(defs["IdfsScore"]["properties"]) == {"readiness", "quality", "quote"}
+    assert set(defs["Intake"]["properties"]) == {"total_ml_24h", "ml_per_kg_24h", "quote"}
+    order = defs["FeedingOrder"]["properties"]
+    assert set(order) == {"cal_per_oz", "milk", "fortifier", "route", "volume_ml_per_feed",
+                          "duration_min", "ml_per_kg_day", "interval_hours", "quote"}
+    assert order["milk"]["enum"] == ["mother", "donor", "mixed", "formula", "not_stated"]
+    assert order["fortifier"]["enum"] == ["none", "hmf", "other", "not_stated"]
+    assert "idfs_text" not in json.dumps(OUTPUT_SCHEMA)
+    brady = defs["BradyEvent"]["properties"]
+    assert {"count_stated", "event_date_text"} <= set(brady)
+    assert {"type": "null"} in brady["count"]["anyOf"]
+
+
+def test_v2_defaults_when_parsing():
+    facts = NoteFacts.model_validate(payload())
+    assert facts.idfs == [] and facts.intakes == [] and facts.feeding_order is None
+    assert facts.brady_status == "not_mentioned" and facts.brady_none_quote is None
+    assert facts.brady_events[0].count_stated is True
+    assert facts.brady_events[0].event_date_text is None
+
+
+def test_v2_occasional_events_without_count():
+    item = {**payload()["brady_events"][0], "count": None, "count_stated": False}
+    facts = NoteFacts.model_validate(payload(brady_events=[item], brady_status="events"))
+    assert facts.brady_events[0].count is None
+
+
+@pytest.mark.parametrize("override", [
+    {"brady_status": "maybe"},
+    {"feeding_order": {"cal_per_oz": 24, "milk": "goat", "fortifier": "hmf", "route": "tube",
+                       "volume_ml_per_feed": None, "duration_min": None, "ml_per_kg_day": None,
+                       "interval_hours": None, "quote": "24 cal feeds with HMF"}},
+    {"feeding_order": {"cal_per_oz": 24, "milk": "mother", "fortifier": "liquid protein",
+                       "route": "tube", "volume_ml_per_feed": None, "duration_min": None,
+                       "ml_per_kg_day": None, "interval_hours": None, "quote": "24 cal feeds"}},
+    {"idfs": [{"readiness": 2, "quote": "IDFS Readiness: 2"}]},
+    {"feeds": [{**payload()["feeds"][0], "idfs_text": "IDFS readiness 2"}]},
+])
+def test_v2_rejects_bad_values(override):
+    with pytest.raises(ValidationError):
+        NoteFacts.model_validate(payload(**override))
 
 
 def test_parse_facts_ok():
@@ -174,3 +234,19 @@ def test_m7_parse_facts_is_the_only_parse_path():
         for word in forbidden:
             assert word not in text, f"{path.name} must use parse_facts, not {word}"
     assert "parse_facts" in (schema.__doc__ or "")
+
+
+def test_v2_reprs_hide_text():
+    evil = f"{NAME} {INJECTION}"
+    facts = NoteFacts.model_validate(payload(
+        idfs=[{"readiness": 2, "quality": 3, "quote": evil}],
+        intakes=[{"total_ml_24h": 300, "ml_per_kg_24h": 150, "quote": evil}],
+        feeding_order={"cal_per_oz": 24, "milk": "mother", "fortifier": "hmf", "route": "tube",
+                       "volume_ml_per_feed": 30, "duration_min": 60, "ml_per_kg_day": 150,
+                       "interval_hours": 3, "quote": evil},
+        brady_status="none_reported", brady_none_quote=evil,
+        brady_events=[{**payload()["brady_events"][0], "event_date_text": evil}],
+    ))
+    for obj in (facts, facts.idfs[0], facts.intakes[0], facts.feeding_order, facts.brady_events[0]):
+        for s in SENTINELS:
+            assert s not in repr(obj) and s not in str(obj)

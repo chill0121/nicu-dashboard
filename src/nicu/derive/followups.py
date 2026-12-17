@@ -1,28 +1,50 @@
 """Follow-up items from flagged labs, note events and a computed weight rule.
 
-Labels are built only from fixed tables and a sanitized lab display name; quote text
+Labels are built only from fixed tables and sanitized lab display names; quote text
 lives on FollowUp.quote (note items only) and never enters a label. Review state is in
 followup_review, which no rebuild clears, so dedupe keys must be stable:
 
-- lab:<resource_id>
-- note:<patient_key>:<local date>:<category>   (one item per day per category; stable
-  across amendments because it does not use doc_id or doc_version)
+- labs:<patient_key>:<local date>:<sha1(sorted lab ids)[:10]>   (all flagged labs of one
+  local day are ONE item; a lab id is resource_id, else "<code>@<at>"). A new flagged lab
+  later that day changes the key, so it is a new unreviewed item; the old key's review
+  row is simply no longer used.
+- note:<patient_key>:<category>:<sha1(first 80 chars of the normalized quote)[:12]>
+  (quotenorm: lowercase, whitespace collapsed, edge punctuation stripped, digits kept),
+  so trivial span differences between notes give one item. Copy-forward text repeated in later notes is one
+  item: `at` is the first note time it was seen, `last_seen_at` the latest, and
+  source_ref/quote come from that latest note. Stable across amendments and rebuilds
+  while the quote stays the same.
 - calc:<patient_key>:weight_down:<local date the decline run started>
 
-followup_review is keyed by dedupe_key alone, so note and calc keys carry the patient key
-to keep twins apart.
+followup_review is keyed by dedupe_key alone, so every key carries the patient key to
+keep twins apart.
+
+Lab labels: "Labs flagged: <up to 5 distinct sanitized names>, +N more" without the
+high/low direction; a day with an HH or LL flag reads "Critical lab flagged: ...".
+
+Visibility (`visible`): lab days only for the last 3 local days (FollowUp.visible_until,
+set by compute in the configured zone); unreviewed note items only while a note of the
+last 3 days still contains them (last_seen_at); reviewed items disappear 3 days after
+review. Computed items stay until reviewed.
 """
 
+import hashlib
 import re
 import sqlite3
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from nicu.derive.growth import daily_points
+from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import local_day, today
 
 REVIEWED_VISIBLE_DAYS = 3
+NOTE_VISIBLE_DAYS = 3  # unreviewed note items: hidden once absent from notes this long
+LAB_VISIBLE_DAYS = 3  # lab days: today and the two local days before
+LAB_LABEL_NAMES = 5
+QUOTE_KEY_CHARS = 80
 WEIGHT_DOWN_MIN_POINTS = (
     3  # three days, each lower than the previous = down two days in a row
 )
@@ -43,13 +65,16 @@ CATEGORY_LABELS: dict[str, str] = {
     "other": "Note flagged for follow-up",
 }
 
-_FLAG_WORD = {"H": "high", "HH": "high", "L": "low", "LL": "low", "A": "abnormal"}
+_LAB_FLAGS = ("H", "HH", "L", "LL", "A")
+_CRITICAL = frozenset({"HH", "LL"})
 _SAFE_NAME = re.compile(r"[A-Za-z0-9 ,/&()\-.]{1,60}")
 _NO_NAME = "(name unavailable)"
 
 
 @dataclass(frozen=True)
 class FollowUp:
+    """One follow-up item. repr/str never show the quote (free text from a note)."""
+
     dedupe_key: str
     source: Literal["lab", "note", "computed"]
     category: str
@@ -60,49 +85,86 @@ class FollowUp:
     reviewed: bool
     reviewed_by: str | None
     reviewed_at: str | None
+    last_seen_at: str | None = None  # note items: latest note containing it; labs: latest lab
+    visible_until: str | None = None  # lab days: UTC instant the day leaves the 3-day window
+
+    def __repr__(self) -> str:
+        return (f"FollowUp(dedupe_key={self.dedupe_key!r}, source={self.source!r}, "
+                f"category={self.category!r}, at={self.at!r}, reviewed={self.reviewed!r}, "
+                "quote=<hidden>)")  # fmt: skip
+
+    __str__ = __repr__
 
 
 def _utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
 
 
-def _lab_items(conn: sqlite3.Connection, key: str) -> list[FollowUp]:
-    out = []
+def _instant(ts: str) -> datetime:
+    return _utc(datetime.fromisoformat(ts))
+
+
+def _lab_items(conn: sqlite3.Connection, key: str, tz: str) -> list[FollowUp]:
+    days: dict[date, list[sqlite3.Row]] = {}
     rows = conn.execute(
-        "SELECT resource_id, code, name, flag, at FROM labs "
-        "WHERE patient_key=? AND flag IN ('H','HH','L','LL','A') ORDER BY at",
-        (key,),
+        "SELECT resource_id, code, name, flag, at FROM labs WHERE patient_key=? AND flag IN "
+        f"({','.join('?' * len(_LAB_FLAGS))}) ORDER BY at",
+        (key, *_LAB_FLAGS),
     )
     for r in rows:
-        ref = r["resource_id"] or f"{r['code']}@{r['at']}"
-        name = r["name"] if r["name"] and _SAFE_NAME.fullmatch(r["name"]) else _NO_NAME
+        days.setdefault(local_day(r["at"], tz), []).append(r)
+    zone = ZoneInfo(tz)
+    out = []
+    for day, labs in days.items():
+        names: list[str] = []
+        for r in labs:
+            name = r["name"] if r["name"] and _SAFE_NAME.fullmatch(r["name"]) else _NO_NAME
+            if name not in names:
+                names.append(name)
+        shown = ", ".join(names[:LAB_LABEL_NAMES])
+        if len(names) > LAB_LABEL_NAMES:
+            shown += f", +{len(names) - LAB_LABEL_NAMES} more"
+        critical = any(r["flag"] in _CRITICAL for r in labs)
+        label = ("Critical lab flagged: " if critical else "Labs flagged: ") + shown
+        last = max((r["at"] for r in labs), key=_instant)
+        ids = sorted({r["resource_id"] or f"{r['code']}@{r['at']}" for r in labs})
+        digest = hashlib.sha1(",".join(ids).encode()).hexdigest()[:10]
+        until = datetime.combine(day + timedelta(days=LAB_VISIBLE_DAYS), time(), zone)
         out.append(
             FollowUp(
-                f"lab:{ref}", "lab", "lab_flag",
-                f"Lab flagged {_FLAG_WORD[r['flag']]}: {name}",
-                r["at"], ref, None, False, None, None,
+                f"labs:{key}:{day.isoformat()}:{digest}", "lab", "lab_flag", label, last,
+                day.isoformat(), None, False, None, None,
+                last_seen_at=last, visible_until=until.astimezone(UTC).isoformat(),
             )
         )  # fmt: skip
     return out
 
 
-def _note_items(conn: sqlite3.Connection, key: str, tz: str) -> list[FollowUp]:
-    best: dict[tuple, sqlite3.Row] = {}
+def quote_key(quote: str | None) -> str:
+    """12 hex of sha1 over the first QUOTE_KEY_CHARS characters of the normalized quote."""
+    norm = normalize_quote(quote)[:QUOTE_KEY_CHARS]
+    return hashlib.sha1(norm.encode()).hexdigest()[:12]
+
+
+def _note_items(conn: sqlite3.Connection, key: str) -> list[FollowUp]:
+    seen: dict[str, list[sqlite3.Row]] = {}
     rows = conn.execute(
         "SELECT doc_id, at, category, quote FROM note_events "
-        "WHERE patient_key=? AND needs_followup=1 AND at IS NOT NULL AND category IS NOT NULL "
-        "ORDER BY at, doc_id",
+        "WHERE patient_key=? AND needs_followup=1 AND at IS NOT NULL AND category IS NOT NULL",
         (key,),
     )
     for r in rows:
-        best[(local_day(r["at"], tz), r["category"])] = r  # latest note of the day wins
+        seen.setdefault(f"note:{key}:{r['category']}:{quote_key(r['quote'])}", []).append(r)
     out = []
-    for (day, cat), r in best.items():
+    for dedupe_key, group in seen.items():
+        group.sort(key=lambda r: (_instant(r["at"]), r["doc_id"]))
+        first, latest = group[0], group[-1]
+        cat = first["category"]
         label = CATEGORY_LABELS.get(cat, CATEGORY_LABELS["other"])
         out.append(
             FollowUp(
-                f"note:{key}:{day.isoformat()}:{cat}", "note", cat, label,
-                r["at"], r["doc_id"], r["quote"], False, None, None,
+                dedupe_key, "note", cat, label, first["at"], latest["doc_id"],
+                latest["quote"], False, None, None, last_seen_at=latest["at"],
             )
         )  # fmt: skip
     return out
@@ -138,8 +200,8 @@ def compute(
     Old unreviewed items are still returned; visibility policy belongs to the caller.
     """
     items = (
-        _lab_items(conn, key)
-        + _note_items(conn, key, tz)
+        _lab_items(conn, key, tz)
+        + _note_items(conn, key)
         + _weight_items(conn, key, tz, now)
     )
     review = {
@@ -176,9 +238,22 @@ def mark_reviewed(
 
 
 def visible(items: list[FollowUp], now: datetime) -> list[FollowUp]:
-    """Drop items reviewed more than 3 days ago. Unreviewed items always stay."""
-    cutoff = _utc(now) - timedelta(days=REVIEWED_VISIBLE_DAYS)
-    return [
-        i for i in items
-        if not i.reviewed or i.reviewed_at is None or _utc(datetime.fromisoformat(i.reviewed_at)) >= cutoff
-    ]  # fmt: skip
+    """Apply the visibility rules (module docstring). Order is kept."""
+    now = _utc(now)
+    reviewed_cutoff = now - timedelta(days=REVIEWED_VISIBLE_DAYS)
+    note_cutoff = now - timedelta(days=NOTE_VISIBLE_DAYS)
+    out = []
+    for i in items:
+        if i.visible_until is not None and now >= _instant(i.visible_until):
+            continue
+        if i.reviewed:
+            if i.reviewed_at is not None and _instant(i.reviewed_at) < reviewed_cutoff:
+                continue
+        elif (
+            i.source == "note"
+            and i.last_seen_at is not None
+            and _instant(i.last_seen_at) < note_cutoff
+        ):
+            continue
+        out.append(i)
+    return out

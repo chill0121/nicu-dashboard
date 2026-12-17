@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS note_facts (
     created_at TEXT NOT NULL,
     guard_json TEXT,
     attempts INTEGER,
+    raw_json TEXT,
     UNIQUE (patient_key, doc_id, doc_version, prompt_version, model)
 );
 CREATE TABLE IF NOT EXISTS feeds (
@@ -117,7 +118,6 @@ CREATE TABLE IF NOT EXISTS feeds (
     duration_min REAL,
     route TEXT,
     milk TEXT,
-    idfs_text TEXT,
     quote TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_feeds_patient_at ON feeds (patient_key, at);
@@ -129,9 +129,52 @@ CREATE TABLE IF NOT EXISTS brady_events (
     time_text TEXT,
     stimulation TEXT,
     period_text TEXT,
-    quote TEXT
+    quote TEXT,
+    event_date_text TEXT,
+    count_stated INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_brady_events_patient_at ON brady_events (patient_key, at);
+CREATE TABLE IF NOT EXISTS brady_status (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    status TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_brady_status_patient_at ON brady_status (patient_key, at);
+CREATE TABLE IF NOT EXISTS idfs_scores (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    readiness INTEGER,
+    quality INTEGER,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_idfs_scores_patient_at ON idfs_scores (patient_key, at);
+CREATE TABLE IF NOT EXISTS feeding_orders (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    cal_per_oz REAL,
+    milk TEXT,
+    fortifier TEXT,
+    route TEXT,
+    volume_ml REAL,
+    duration_min REAL,
+    ml_per_kg_day REAL,
+    interval_hours REAL,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_feeding_orders_patient_at ON feeding_orders (patient_key, at);
+CREATE TABLE IF NOT EXISTS intakes (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    total_ml REAL,
+    ml_per_kg REAL,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_intakes_patient_at ON intakes (patient_key, at);
 CREATE TABLE IF NOT EXISTS visits (
     patient_key TEXT NOT NULL,
     doc_id TEXT NOT NULL,
@@ -170,7 +213,8 @@ CREATE TABLE IF NOT EXISTS followup_review (
 # (extract.facts.rebuild_fact_tables). Persistent, never cleared: raw_resources,
 # sync_*, note_extractions, note_facts, followup_review.
 RAW_DERIVED = ("labs", "stay", "notes")
-FACT_DERIVED = ("feeds", "brady_events", "visits", "note_events", "resp_support")
+FACT_DERIVED = ("feeds", "brady_events", "visits", "note_events", "resp_support",
+                "idfs_scores", "feeding_orders", "intakes", "brady_status")
 
 
 def connect(data_dir: Path) -> sqlite3.Connection:
@@ -211,3 +255,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # calls made for this (doc_version, prompt_version, model); NULL on older rows = 1.
     _add_column(conn, "note_facts", "guard_json", "TEXT")
     _add_column(conn, "note_facts", "attempts", "INTEGER")
+    # note_facts.raw_json: the model's parsed facts BEFORE the quote guard (ok rows only),
+    # so `nicu reguard` can re-run a changed guard offline. Same sensitivity as
+    # facts_json and notes.text: local only, never printed.
+    _add_column(conn, "note_facts", "raw_json", "TEXT")
+    # facts-v2 (task 14a): brady rows keep an explicit event date and whether the count
+    # was stated. New fact tables come from SCHEMA (CREATE IF NOT EXISTS). feeds.idfs_text
+    # from facts-v1 databases is left in place, unused (IDFS lives in idfs_scores).
+    _add_column(conn, "brady_events", "event_date_text", "TEXT")
+    _add_column(conn, "brady_events", "count_stated", "INTEGER")

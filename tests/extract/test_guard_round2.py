@@ -17,18 +17,18 @@ def facts(**fields) -> NoteFacts:
     return NoteFacts.model_validate({**EMPTY, **fields})
 
 
-def feed(quote, volume=None, duration=None, idfs=None):
-    return {"volume_ml": volume, "duration_min": duration, "route": "bottle", "milk": "not_stated",
-            "idfs_text": idfs, "quote": quote}
+def feed(quote, volume=None, duration=None):
+    return {"volume_ml": volume, "duration_min": duration, "route": "not_stated",
+            "milk": "not_stated", "quote": quote}
 
 
 def meas(kind, value, quote):
     return {"kind": kind, "value": value, "quote": quote}
 
 
-def brady(count, quote, time_text=None, period_text=None):
+def brady(count, quote, time_text=None, period_text=None, date_text=None):
     return {"count": count, "time_text": time_text, "period_text": period_text,
-            "stimulation": "not_stated", "quote": quote}
+            "event_date_text": date_text, "stimulation": "not_stated", "quote": quote}
 
 
 def event(category, quote, followup=False):
@@ -89,9 +89,16 @@ def test_i2_weight_from_kg_is_accepted():
 
 def test_i2_lb_oz_weights_are_dropped():
     note = "Weight 4 lb 1 oz (1840 g) this evening."
-    for value, quote in ((4000, "Weight 4 lb 1 oz"), (1840, "Weight 4 lb 1 oz (1840 g) this evening")):
+    for value, quote in ((4000, "Weight 4 lb 1 oz"), (4, "Weight 4 lb 1 oz (1840 g) this evening")):
         kept, drops = apply_guard(facts(measurements=[meas("weight_g", value, quote)]), note)
         assert kept.measurements == [] and drops == {"measurements": 1}
+
+
+def test_v2_metric_weight_next_to_lb_oz_is_judged_on_the_metric_number():
+    note = "Weight 4 lb 1 oz (1840 g) this evening."
+    kept, drops = apply_guard(
+        facts(measurements=[meas("weight_g", 1840, "Weight 4 lb 1 oz (1840 g) this evening")]), note)
+    assert drops == {} and kept.measurements[0].value == 1840
 
 
 def test_i2_weight_does_not_take_head_number():
@@ -222,12 +229,18 @@ def test_i3_bad_brady_counts_are_dropped(note, quote, count):
         ("Two bradycardia events overnight at 02:15 and 04:40.",
          "Two bradycardia events overnight at 02:15 and 04:40", 2),
         ("Had 3 bradys overnight with feeds.", "Had 3 bradys overnight with feeds", 3),
-        ("Brady with a feed overnight, self-resolved.", "Brady with a feed overnight", 1),
     ],
 )
 def test_i3_good_brady_counts_are_kept(note, quote, count):
     kept, drops = apply_guard(facts(brady_events=[brady(count, quote)]), note)
     assert drops == {} and kept.brady_events[0].count == count
+
+
+def test_fix1_count_without_a_number_becomes_not_stated():
+    note = "Brady with a feed overnight, self-resolved."
+    kept, drops = apply_guard(facts(brady_events=[brady(1, "Brady with a feed overnight")]), note)
+    assert kept.brady_events[0].count is None and not kept.brady_events[0].count_stated
+    assert drops == {"ungrounded_fields": 1}
 
 
 # --- m1: NFKC never changes numbers; surviving mutant: NFKC is needed ---
@@ -276,39 +289,36 @@ def test_mutant_trailing_period_is_stripped():
 
 # --- m5: grounded text fields are whole tokens ---
 def test_m5_text_fields_cannot_be_fragments():
-    note = "Two events at 02:15 and 04:40 overnight. Took 24 mL by bottle, IDFS readiness 2."
+    note = "Two events at 02:15 and 04:40 overnight on 3/14. Took 24 mL by bottle."
+    quote = "Two events at 02:15 and 04:40 overnight on 3/14"
     kept, drops = apply_guard(
-        facts(
-            brady_events=[brady(2, "Two events at 02:15 and 04:40 overnight", time_text="15",
-                                period_text="at 02")],
-            feeds=[feed("Took 24 mL by bottle, IDFS readiness 2", volume=24, idfs="24 mL")],
-        ),
-        note,
-    )
-    assert kept.brady_events[0].time_text is None and kept.brady_events[0].period_text is None
-    assert kept.feeds[0].idfs_text is None
-    assert drops == {"ungrounded_fields": 3}
+        facts(brady_events=[brady(2, quote, time_text="15", date_text="3/14")]), note)
+    assert kept.brady_events[0].time_text is None and drops == {"ungrounded_fields": 1}
+    # a fragment of a date or period is ungrounded too: the row is dropped (review C1)
+    for extra in ({"period_text": "at 02", "date_text": "3/14"}, {"date_text": "3/1"}):
+        kept, drops = apply_guard(facts(brady_events=[brady(2, quote, **extra)]), note)
+        assert kept.brady_events == [] and drops == {"brady_events": 1}
 
 
 def test_m5_whole_token_text_fields_are_kept():
-    note = "Two events at 02:15 and 04:40 overnight. Took 24 mL by bottle, IDFS readiness 2."
+    note = "Two events at 02:15 and 04:40 overnight on 3/14. Took 24 mL by bottle."
     kept, drops = apply_guard(
         facts(
-            brady_events=[brady(2, "Two events at 02:15 and 04:40 overnight", time_text="04:40",
-                                period_text="overnight")],
-            feeds=[feed("Took 24 mL by bottle, IDFS readiness 2", volume=24, idfs="IDFS readiness 2")],
+            brady_events=[brady(2, "Two events at 02:15 and 04:40 overnight on 3/14",
+                                time_text="04:40", period_text="overnight", date_text="3/14")],
         ),
         note,
     )
     assert drops == {}
-    assert kept.brady_events[0].time_text == "04:40" and kept.feeds[0].idfs_text == "IDFS readiness 2"
+    assert kept.brady_events[0].time_text == "04:40"
+    assert kept.brady_events[0].event_date_text == "3/14"
 
 
 def test_m5_number_fragment_of_larger_number():
-    note = "Took 124 mL by bottle, IDFS readiness 2."
+    note = "Took 124 mL by bottle, one brady."
     kept, drops = apply_guard(
-        facts(feeds=[feed("Took 124 mL by bottle, IDFS readiness 2", volume=124, idfs="24 mL")]), note)
-    assert kept.feeds[0].idfs_text is None and drops == {"ungrounded_fields": 1}
+        facts(brady_events=[brady(1, "Took 124 mL by bottle, one brady", time_text="24 mL")]), note)
+    assert kept.brady_events[0].time_text is None and drops == {"ungrounded_fields": 1}
 
 
 # --- m6: duplicates ---
