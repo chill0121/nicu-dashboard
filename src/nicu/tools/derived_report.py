@@ -60,7 +60,8 @@ facts-v2 tables (task 14a), counts only:
 
 Derive layer v2 (task 14b):
 - brady_day_flags: the tracker's day flags "-6".."0" as fixed tokens count (a stated
-  count), some (events, count not stated), none (none_reported, 0), ns (not stated);
+  count), some (events, count not stated), none (none_reported, 0), none_partial (a none for one shift or part of the day only, not
+  a 0), ns (not stated);
   None when the tracker raised (see brady_error).
 - followups_by_source counts items after dedupe (note items by quote across days, labs
   one item per day); followups_hidden: per source, how many of those `visible` hides
@@ -125,7 +126,8 @@ MILKS = frozenset(get_args(MilkType))
 BRADY_STATUSES = get_args(BradyStatus)
 FOLLOWUP_SOURCES = ("lab", "note", "computed")
 DAY_FLAG_TOKENS = {brady.FLAG_COUNT: "count", brady.FLAG_SOME: "some",
-                   brady.FLAG_NONE: "none", brady.FLAG_NOT_STATED: "ns"}  # fmt: skip
+                   brady.FLAG_NONE: "none", brady.FLAG_NONE_PARTIAL: "none_partial",
+                   brady.FLAG_NOT_STATED: "ns"}  # fmt: skip
 # Roles that normally chart bradycardia: the days_without_brady_rows diagnostic only. The
 # tracker no longer reads roles (task 14b: a zero needs brady_status none_reported).
 CHARTING_ROLES = frozenset(

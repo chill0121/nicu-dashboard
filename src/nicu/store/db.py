@@ -232,6 +232,18 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     return conn
 
 
+def connect_readonly(data_dir: Path) -> sqlite3.Connection | None:
+    """Open the existing database read-only (no schema work, nothing created); None when
+    there is no database."""
+    db_path = Path(data_dir) / "nicu.db"
+    if not db_path.is_file():
+        return None
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
 def _columns(conn, table: str) -> set[str]:
     return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
 

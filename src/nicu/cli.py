@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,10 +18,10 @@ from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.locking import AlreadyRunning, file_lock
 from nicu.pipeline import LOCK_NAME, PipelineResult, run_pipeline
 from nicu.secrets import TokenStore
-from nicu.store.db import connect
+from nicu.store.db import connect, connect_readonly
 from nicu.sync import run_sync
 from nicu.synthetic.generator import TIMEZONE
-from nicu.tools import derived_report, notes
+from nicu.tools import brady_trace, derived_report, notes
 from nicu.tools.changes import build_changes, format_changes
 from nicu.tools.notes_report import build_notes_report, format_notes_report
 from nicu.tools.probe import build_probe, format_probe
@@ -72,6 +72,15 @@ def _parser() -> argparse.ArgumentParser:
         help="re-run the current quote guard on stored pre-guard facts (offline); counts only",
     )
     regd.add_argument("--patient", default=None)
+    trace = sub.add_parser(
+        "brady-trace",
+        help="how the tracker read each brady row of one day. " + brady_trace.PRIVACY_LINE,
+        description=brady_trace.PRIVACY_LINE,
+    )
+    trace.add_argument("--patient", required=True)
+    trace.add_argument("--date", required=True, help="local day, YYYY-MM-DD")
+    trace.add_argument("--show-dropped", action="store_true",
+                       help="also print the pre-guard rows the guard dropped, with the reason")
     synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
     syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
     syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
@@ -79,7 +88,7 @@ def _parser() -> argparse.ArgumentParser:
     syn_load.add_argument("--seed", type=int, default=1)
     syn_load.add_argument("--days", type=int, default=19)
     for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived,
-              regd):
+              regd, trace):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -454,6 +463,33 @@ def _cmd_derived_report(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_brady_trace(cfg: Config, args) -> int:
+    """Prints note quotes. For your own reading only; do not paste into an AI tool unless
+    you chose to. Opens the database read-only."""
+    if args.patient not in [p.key for p in cfg.patients]:
+        print("Unknown patient key.")
+        return 2
+    try:
+        day = date.fromisoformat(args.date)
+    except ValueError:
+        print("Date must be YYYY-MM-DD.")
+        return 2
+    conn = connect_readonly(cfg.data_dir)
+    if conn is None:
+        print("No database.")
+        return 1
+    try:
+        text = brady_trace.build_trace(conn, args.patient, cfg.timezone, day,
+                                       show_dropped=args.show_dropped)
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Trace failed ({_class_name(exc)}).")
+        return 1
+    finally:
+        conn.close()
+    print(text)
+    return 0
+
+
 def _cmd_reguard(cfg: Config, args) -> int:
     """Offline: no API client, no key. Same lock as sync and pipeline."""
     keys = _patient_keys(cfg, args)
@@ -532,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
         "pipeline": _cmd_pipeline,
         "derived-report": _cmd_derived_report,
         "reguard": _cmd_reguard,
+        "brady-trace": _cmd_brady_trace,
     }
     return commands[args.command](cfg, args)
 

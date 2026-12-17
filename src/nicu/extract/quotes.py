@@ -54,12 +54,14 @@ from nicu.extract.schema import NoteFacts
 
 MIN_QUOTE_ALNUM = 8
 MIN_QUOTE_WORDS = 2
+MIN_NONE_QUOTE_ALNUM = 5  # brady_none_quote only ("No A/B/D's")
 LIST_FIELDS = ("feeds", "brady_events", "measurements", "events", "idfs", "intakes")
 SINGLE_FIELDS = ("respiratory_support", "feeding_order")
 STATUS = "brady_status"  # drop key: a none_reported status that could not be verified
 # Displayed free-text fields that must appear inside their item's own quote.
 GROUNDED_TEXT = {"brady_events": ("time_text", "event_date_text", "period_text")}
 UNGROUNDED = "ungrounded_fields"
+VOLUME_NULLED = "volume_ml_per_feed:"  # internal marker: a feeding-order volume nulled
 DUPLICATES = "duplicates"
 # Drop reasons: fixed vocabulary, per field family. period_out_of_scope: the guard drops
 # rows whose period is recognized as longer than 24 hours; the derived report adds the
@@ -139,11 +141,18 @@ _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven
           "eight": 8, "nine": 9, "ten": 10}
 _NUM = r"(\d+|" + "|".join(_WORDS) + r")"
 _COUNT_PATTERNS = (
-    re.compile(r"(?<![\w.,:/])" + _NUM + r"\s+(?:\w+\s+)?" + _EVENT_NOUN + r"\b"),
-    re.compile(_EVENT_NOUN + r"\s*(?:[x×]|:|=)\s*(\d+)(?![\w.,:/])"),
-    re.compile(r"(?<![\w.,:/])[x×]\s*(\d+)(?![\w.,:/])"),
+    re.compile(r"(?<![\w.,:/])" + _NUM + r"\s+((?:[a-z][a-z-]*\s+){0,3}?)" + _EVENT_NOUN + r"\b"),
+    re.compile(_EVENT_NOUN + r"\s*(?:[x×]|:|=)\s*(\d+)(?![\w]|[.,:/]\d)"),
+    re.compile(r"(?<![\w.,:/])[x×]\s*(\d+)(?![\w]|[.,:/]\d)"),
     re.compile(r"(?<![\w.,:/])(\d+)\s*[x×](?![a-z0-9])"),
 )
+# Words that may not sit between a count and its event term: negations, number words and
+# time units ("2 days of brady", "3 and no more B/D").
+_COUNT_BLOCKERS = frozenset({
+    "no", "not", "none", "nor", "never", "without", "denies", "denied", "deny", "and", "or",
+    "hour", "hours", "hr", "hrs", "day", "days", "week", "weeks", "min", "mins", "minutes",
+    "minute", "shift", "shifts", "night", "nights", "of", "since", "per", "every", *_WORDS,
+})
 _ALPHA_WORD = re.compile(r"[a-z]+")
 # A weight whose clause says one of these before the number is not today's weight.
 _CHANGE_WORDS = frozenset({
@@ -154,6 +163,8 @@ _CHANGE_WORDS = frozenset({
 _PREVIOUS_WORDS = frozenset({"previously", "previous", "prior", "was", "from"})
 # Clause boundaries inside a normalized quote: ; and , or . that are not inside a number.
 _CLAUSE = re.compile(r";|(?<!\d),|,(?!\d)|(?<!\d)\.|\.(?!\d)| - ")
+# Negation scope: clauses split at , ; : . and " - " (not inside numbers or clock times).
+_NEG_CLAUSE = re.compile(r";|(?<!\d):|:(?!\d)|(?<!\d),|,(?!\d)|(?<!\d)\.|\.(?!\d)| - ")
 # Clauses for brady negations also split on ":" (a label and its value).
 _STATUS_CLAUSE = re.compile(r"[;:]|(?<!\d)\.|\.(?!\d)| - ")
 _SENTENCE = re.compile(r";|(?<!\d)\.|\.(?!\d)")
@@ -195,6 +206,10 @@ _ROUTE_WORDS = {
 }
 _CAL = re.compile(r"\s*-?\s*(?:k?cals?|calories?)(?![a-z])(?!\s*(?:/|per\b)\s*kg)")
 _ML_PER_KG = re.compile(r"\s*(?:ml|mls|cc)\s*(?:/|per\b)\s*kg(?![a-z])")
+# A bare per-feed volume written just before the label "Infuse Over (min)".
+_BARE_VOLUME = re.compile(
+    r"(?<![\d.,:/])(\d+(?:\.\d+)?)(?![\d.,:/])\s*;?\s*infuse\s+over\b"
+)
 _ORDER_LINE = re.compile(
     r";\s*(\d+(?:\.\d+)?)\s*;\s*infuse over \(min\):\s*(\d+(?:\.\d+)?)(?![\d.,:/])"
 )
@@ -253,7 +268,8 @@ class _Text:
         return f"_Text(chars={len(self.norm)})"
 
 
-def _contains(needle: str, hay: _Text) -> bool:
+def _find(needle: str, hay: _Text) -> int:
+    """Start of the first word- and number-bounded occurrence of needle, or -1."""
     text = hay.norm
     start = text.find(needle)
     while start != -1:
@@ -261,19 +277,36 @@ def _contains(needle: str, hay: _Text) -> bool:
         left_ok = start == 0 or not (needle[0].isalnum() and text[start - 1].isalnum())
         right_ok = end == len(text) or not (needle[-1].isalnum() and text[end].isalnum())
         if left_ok and right_ok and not hay.inside_token(start) and not hay.inside_token(end):
-            return True
+            return start
         start = text.find(needle, start + 1)
-    return False
+    return -1
 
 
-def _quote_or_reason(quote: object) -> tuple[str | None, str | None]:
+def _contains(needle: str, hay: _Text) -> bool:
+    return _find(needle, hay) >= 0
+
+
+def _locate(quote_n: str, note: _Text) -> tuple[str, str, int] | None:
+    """(the note line holding the quote, the previous non-empty line, quote start in the
+    line), or None when no single line holds it."""
+    previous = ""
+    for line in note.lines or ():
+        pos = _find(quote_n, line)
+        if pos >= 0:
+            return line.norm, previous, pos
+        if line.norm:
+            previous = line.norm
+    return None
+
+
+def _quote_or_reason(quote: object, min_alnum: int = MIN_QUOTE_ALNUM) -> tuple[str | None, str | None]:
     """(normalized quote, None), or (None, reason) when it is unusable."""
     if not isinstance(quote, str):
         return None, "quote_too_short"
     q = _model_text(quote).rstrip(_EDGE_PUNCT).rstrip()
     if _POISON in q:  # fractions/superscripts never verify against the note
         return None, "quote_not_in_note"
-    if sum(c.isalnum() for c in q) < MIN_QUOTE_ALNUM:
+    if sum(c.isalnum() for c in q) < min_alnum:
         return None, "quote_too_short"
     if sum(any(c.isalnum() for c in w) for w in q.split()) < MIN_QUOTE_WORDS:
         return None, "quote_too_short"
@@ -285,9 +318,10 @@ def _clean_quote(quote: object) -> str | None:
     return _quote_or_reason(quote)[0]
 
 
-def _quote_check(quote: object, note: "_Text") -> tuple[str | None, str | None]:
+def _quote_check(quote: object, note: "_Text", min_alnum: int = MIN_QUOTE_ALNUM
+                 ) -> tuple[str | None, str | None]:
     """(normalized quote, None) when it is usable and in the note, else (None, reason)."""
-    q, reason = _quote_or_reason(quote)
+    q, reason = _quote_or_reason(quote, min_alnum)
     if q is None:
         return None, reason
     if not _contains(q, note):
@@ -402,6 +436,18 @@ def _weight_reason(value: float, quote_n: str) -> str | None:
     return None
 
 
+def _event_negated(quote_n: str) -> bool:
+    """A counted row is negated when its event term sits in a negated clause. A clause
+    that names an event term with a stated count and holds no negation keeps the row, even
+    when another clause negates a different term ("B/D x 2, no apnea, self resolved")."""
+    if not _NEGATION.search(quote_n):
+        return False
+    return not any(
+        _EVENT_FAMILY.search(c) and not _NEGATION.search(c) and _stated_counts(c)
+        for c in _NEG_CLAUSE.split(quote_n)
+    )
+
+
 def _brady_reason(item, quote_n: str) -> str | None:
     count = item.count
     if not item.count_stated:
@@ -412,7 +458,7 @@ def _brady_reason(item, quote_n: str) -> str | None:
         return "count_mismatch"
     if not 0 < count <= MAX_BRADY_COUNT:
         return "out_of_range"
-    if _NEGATION.search(quote_n):
+    if _event_negated(quote_n):
         return "negated"
     stated = _stated_counts(quote_n)
     return None if not stated or count in stated else "count_mismatch"
@@ -434,6 +480,8 @@ def _stated_counts(quote_n: str) -> set[int]:
             if i >= 2 and not _clause_has_family(quote_n, m.start()):
                 continue  # a dose or feed multiplier, not an event count
             word = m.group(1)
+            if i == 0 and any(w in _COUNT_BLOCKERS for w in m.group(2).split()):
+                continue
             stated.add(_WORDS[word] if word in _WORDS else int(word))
     return stated
 
@@ -500,14 +548,23 @@ def _calories(quote_n: str) -> list[float]:
             if _CAL.match(quote_n, end) and not _preceded_by(quote_n, start, _PREVIOUS_WORDS)]
 
 
+def _order_volume_reason(item, quote_n: str) -> str | None:
+    """Why volume_ml_per_feed is not stated in the quote (None when it is or is absent):
+    with a unit, or as the bare number right before "Infuse Over"."""
+    if item.volume_ml_per_feed is None:
+        return None
+    line = [float(m.group(1)) for m in _ORDER_LINE.finditer(quote_n)]
+    bare = [float(m.group(1)) for m in _BARE_VOLUME.finditer(quote_n)]
+    volumes = _numbers_with_unit(quote_n, "ml") + line + bare
+    return _pattern_reason(item.volume_ml_per_feed, quote_n, "volume_ml_per_feed", volumes)
+
+
 def _order_reason(item, quote_n: str) -> str | None:
     line = [(float(m.group(1)), float(m.group(2))) for m in _ORDER_LINE.finditer(quote_n)]
-    volumes = _numbers_with_unit(quote_n, "ml") + [v for v, _ in line]
     minutes = _numbers_with_unit(quote_n, "min") + [m for _, m in line]
     intervals = [float(m.group(1) or m.group(2)) for m in _INTERVAL.finditer(quote_n)]
     return (
         _pattern_reason(item.cal_per_oz, quote_n, "cal_per_oz", _calories(quote_n))
-        or _pattern_reason(item.volume_ml_per_feed, quote_n, "volume_ml_per_feed", volumes)
         or _pattern_reason(item.duration_min, quote_n, "order_duration_min", minutes)
         or _pattern_reason(item.ml_per_kg_day, quote_n, "ml_per_kg_day",
                            _followed_by(quote_n, _ML_PER_KG))
@@ -679,7 +736,40 @@ def _long_in_quote(quote_n: str) -> bool:
     return period_kind(quote_n) == "long" or bool(_SINCE.search(quote_n))
 
 
-def _check_brady(item, quote_n: str, nulled: list[str]) -> tuple[object, list, str | None]:
+# A date-like token ("12/07", "12-07", "12/:07" with a stray colon, optional year). A colon
+# with digits on both sides and no slash ("02:15") is a clock time and never matches.
+_DATE_TOKEN = re.compile(
+    r"(?<![\w/:.-])(?:\d{1,2}\s*/\s*:?\s*\d{1,2}(?:/\d{2,4})?"
+    r"|\d{1,2}\s*-\s*\d{1,2}(?!\s*(?:x\b|times\b|" + _EVENT_NOUN[3:-1] + r")))(?![\w/:])"
+)
+_CLAUSE_BREAK = re.compile(r";|\.(?!\d)")  # a comma keeps a list together
+
+
+def _date_tokens(text: str) -> list[re.Match]:
+    return list(_DATE_TOKEN.finditer(text))
+
+
+def _line_date(quote_n: str, note) -> tuple[str | None, bool]:
+    """(the one date token before the quote in its clause, or None; whether the text
+    before the quote holds a date-like token that cannot be recovered)."""
+    found = _locate(quote_n, note)
+    if found is None:
+        return None, False
+    line, _, pos = found
+    before = line[:pos]
+    breaks = list(_CLAUSE_BREAK.finditer(before))
+    # Only the clause the quote sits in can date it: a date in an earlier sentence or
+    # clause belongs to that one.
+    tokens = _date_tokens(before[breaks[-1].end():] if breaks else before)
+    if not tokens:
+        return None, False
+    if len(tokens) == 1:
+        return tokens[0].group(), False
+    return None, True
+
+
+def _check_brady(item, quote_n: str, nulled: list[str], note=None
+                 ) -> tuple[object, list, str | None]:
     """Brady rows: a date or period the quote does not hold, or a date or long span in the
     quote that the row does not carry, makes the row undatable: it is dropped (so it can
     never count on the note day). A count the quote does not state becomes not stated."""
@@ -692,8 +782,15 @@ def _check_brady(item, quote_n: str, nulled: list[str]) -> tuple[object, list, s
         if kind == "not_span":
             item = item.model_copy(update={"period_text": None})
             nulled = [*nulled, "period_not_time_span"]
-    if item.event_date_text is None and _DATE.search(quote_n):
-        return item, nulled, "date_not_captured"
+    if item.event_date_text is None:
+        if _DATE.search(quote_n) or _date_tokens(quote_n):
+            return item, nulled, "date_not_captured"
+        if note is not None:
+            token, unrecoverable = _line_date(quote_n, note)
+            if unrecoverable:
+                return item, nulled, "date_not_captured"
+            if token is not None:
+                item = item.model_copy(update={"event_date_text": token})
     if item.period_text is None and _long_in_quote(quote_n):
         return item, nulled, "period_out_of_scope"
     if item.count_stated and not _stated_counts(quote_n):
@@ -705,19 +802,59 @@ def _check_brady(item, quote_n: str, nulled: list[str]) -> tuple[object, list, s
 def _check_item(name: str, item, note) -> tuple[object, str | None, list, str | None]:
     """(item after grounding, normalized quote, nulled field names, drop reason)."""
     quote_n, reason = _quote_check(item.quote, note)
+    volume_reason = None
+    if reason is None and name == "feeding_order":
+        # a per-feed volume the quote does not state is nulled; the order is kept
+        volume_reason = _order_volume_reason(item, quote_n)
+        if volume_reason is not None:
+            item = item.model_copy(update={"volume_ml_per_feed": None})
     if reason is None:
         reason = _value_reason(name, item, quote_n, note.lines)
     if reason is not None:
         return item, None, [], reason
     item, nulled = _ground_text_fields(name, item, quote_n)
+    if volume_reason is not None:
+        nulled = [*nulled, VOLUME_NULLED + volume_reason]
     if name == "brady_events":
-        item, nulled, reason = _check_brady(item, quote_n, nulled)
+        item, nulled, reason = _check_brady(item, quote_n, nulled, note)
         if reason is not None:
             return item, None, [], reason
     return item, quote_n, nulled, None
 
 
-def _none_statement(quote_n: str) -> bool:
+_NON_RESP_LABEL = re.compile(_NOT_BRADY.pattern[:-3] + r"|social|visitors?)\b")
+_LABEL_END = re.compile(r":")
+
+
+def _bare_none_in_context(quote_n: str, context) -> bool:
+    """A bare "no events" quote with no status word of its own: the note line holding it
+    (and, when that line has no label of its own, the line before: a heading such as
+    "Respiratory:") must hold one. A non-respiratory label, or a family/emesis/caffeine
+    word in the clause of the statement, rejects it."""
+    if context is None:
+        return False
+    line, previous, pos = context
+    before = line[:pos]
+    label = before.split(":")[0] if ":" in before else ""
+    if label and _NON_RESP_LABEL.search(label):
+        return False
+    for clause in _STATUS_CLAUSE.split(quote_n):
+        if _BARE_NONE.search(clause):
+            if _NOT_BRADY.search(clause):
+                return False
+            break
+    else:
+        return False
+    after = line[pos + len(quote_n):]
+    for clause in _STATUS_CLAUSE.split(before.rsplit(".", 1)[-1] + quote_n + after):
+        if _BARE_NONE.search(clause) and _NOT_BRADY.search(clause):
+            return False
+    text = _BARE_NONE.sub(" ", line) if label or not previous else (
+        _BARE_NONE.sub(" ", line) + " " + previous)
+    return bool(_STATUS_WORDS.search(text))
+
+
+def _none_statement(quote_n: str, context=None) -> bool:
     """A verified "no events" statement: a negation bound to a brady-family word in its
     clause ("no A/B/D's", "A/B/D's: none"), or a bare "no events/episodes" in a sentence
     that is about breathing or status (room air, VSS, stable, apnea, ...). Clauses naming
@@ -732,14 +869,30 @@ def _none_statement(quote_n: str) -> bool:
             return True
         if _BARE_NONE.search(sentence) and _STATUS_WORDS.search(_BARE_NONE.sub(" ", sentence)):
             return True
-    return False
+    return _bare_none_in_context(quote_n, context)
 
 
 def _status_ok(facts: NoteFacts, note) -> bool:
-    quote_n, reason = _quote_check(facts.brady_none_quote, note)
+    quote_n, reason = _quote_check(facts.brady_none_quote, note, MIN_NONE_QUOTE_ALNUM)
     if reason is not None or any(n > 0 for n in _stated_counts(quote_n)):
         return False  # the same quote reports events
-    return _none_statement(quote_n)
+    return _none_statement(quote_n, _locate(quote_n, note))
+
+
+def explain_brady(facts: NoteFacts, note_text: str):
+    """For the local trace command only: (per raw brady row, its drop reason or None; the
+    reason the none_reported status was dropped, or None). Same checks as guard_details."""
+    text = note_text if isinstance(note_text, str) else ""
+    note = _Text(normalize(text))
+    note.lines = [_Text(normalize(line)) for line in text.split("\n")]
+    rows = [(item, _check_item("brady_events", item, note)[3]) for item in facts.brady_events]
+    status = None
+    if facts.brady_status == "none_reported" and not _status_ok(facts, note):
+        status = "status_unverified"
+    elif (facts.brady_status == "events" and rows and all(r is not None for _, r in rows)
+          and any(r == "date_not_captured" for _, r in rows)):
+        status = "date_not_captured"
+    return rows, status
 
 
 def guard_details(facts: NoteFacts, note_text: str) -> GuardResult:
@@ -757,6 +910,9 @@ def guard_details(facts: NoteFacts, note_text: str) -> GuardResult:
     def count_nulled(family: dict, nulled: list[str]) -> None:
         nonlocal ungrounded
         for name in nulled:
+            if name.startswith(VOLUME_NULLED):  # counted under its own reason only
+                family[name[len(VOLUME_NULLED):]] += 1
+                continue
             ungrounded += 1
             if name == "period_not_time_span":
                 by_field["period_text"] += 1
@@ -768,6 +924,8 @@ def guard_details(facts: NoteFacts, note_text: str) -> GuardResult:
     for name in LIST_FIELDS:
         family = reasons[FAMILY_OF[name]]
         kept, seen, failed = [], set(), 0
+        if name == "brady_events":
+            undated_before = family["date_not_captured"]
         for item in getattr(facts, name):
             item, quote_n, nulled, reason = _check_item(name, item, note)
             if reason is not None:
@@ -784,6 +942,12 @@ def guard_details(facts: NoteFacts, note_text: str) -> GuardResult:
         if failed:
             drops[name] = failed
         update[name] = kept
+        if (name == "brady_events" and not kept and facts.brady_status == "events"
+                and family["date_not_captured"] > undated_before):
+            # the events the status announces were dated away from this note's day
+            drops[STATUS] = 1
+            family["status_unverified"] += 1
+            update["brady_status"] = "not_mentioned"
     for name in SINGLE_FIELDS:
         item = getattr(facts, name)
         if item is None:

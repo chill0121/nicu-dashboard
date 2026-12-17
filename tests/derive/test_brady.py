@@ -730,6 +730,9 @@ NOTE_DAY = date(2026, 6, 10)
         ("6/8/25", None),  # explicit year: more than 60 days
         ("6/11/26", None),  # explicit year after the note date
         ("６/８", None),  # fullwidth digits
+        ("6/:8", date(2026, 6, 8)),  # task 15: a stray colon after the slash
+        ("12/:07", None),  # Dec 7 is after the note day (Jun 10) in the same year: rolls back
+        ("02:15", None),  # a clock time is not a date
     ],
 )
 def test_parse_event_date(text, expected):
@@ -1116,3 +1119,88 @@ def test_last_24h_dated_row_with_time_in_window_counts(conn):
 
 def test_source_tag_constant():
     assert SOURCE_NOTE == "from notes, may be incomplete"
+
+
+# --- task 15: malformed date, partial-shift none ---------------------------------------
+
+
+def test_malformed_colon_date_parses_like_the_plain_date():
+    assert parse_event_date("12/:07", date(2026, 12, 9)) == date(2026, 12, 7)
+    assert parse_event_date("12/:07", date(2026, 12, 9)) == parse_event_date("12/07", date(2026, 12, 9))
+    assert parse_event_date("02:15", date(2026, 12, 9)) is None
+
+
+def test_row_dated_with_malformed_date_counts_on_that_day_only(conn):
+    now = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
+    note(conn, "d1", "2026-12-09T18:00:00Z", role="physician_neonatology")
+    brady(conn, "d1", "2026-12-09T18:00:00Z", 2, date_text="12/:07", stated=1)
+    t = tracker(conn, "a", LA, now)
+    by_day = dict(t.strip_7d)
+    assert by_day[date(2026, 12, 7)] == 2
+    assert by_day[date(2026, 12, 9)] is None and t.today_count is None
+
+
+NIGHT = "2026-06-10T14:00:00Z"
+
+
+def test_partial_none_is_not_a_zero(conn):
+    note(conn, "d1", NIGHT)
+    status(conn, "d1", NIGHT, quote="No A/B/D's on day shift")
+    t = tracker(conn, "a", LA, NOW)
+    assert t.today_count is None and t.day_flags_7d[TODAY] == "none_partial"
+    assert t.today_text != "none reported" and t.last_24h_count is None
+    assert t.last_event_at is None and t.since_last_text is None
+
+
+@pytest.mark.parametrize("word", ["day shift", "night shift", "days", "nights", "this shift",
+                                  "AM", "PM", "morning", "afternoon", "evening"])
+def test_each_scope_word_makes_the_none_partial(conn, word):
+    note(conn, "d1", NIGHT)
+    status(conn, "d1", NIGHT, quote=f"No A/B/D's this {word}" if word == "AM" else f"no events {word}")
+    assert tracker(conn, "a", LA, NOW).day_flags_7d[TODAY] == "none_partial"
+
+
+@pytest.mark.parametrize("phrase", ["overnight", "today", "in the past 24 hours", "past 24"])
+def test_whole_day_phrases_stay_none(conn, phrase):
+    note(conn, "d1", NIGHT)
+    status(conn, "d1", NIGHT, quote=f"No A/B/D's {phrase}")
+    t = tracker(conn, "a", LA, NOW)
+    assert t.day_flags_7d[TODAY] == "none_reported" and t.today_count == 0
+
+
+def test_day_and_night_partial_nones_together_make_a_none(conn):
+    note(conn, "d1", "2026-06-10T08:00:00Z")
+    status(conn, "d1", "2026-06-10T08:00:00Z", quote="No A/B/D's on day shift")
+    t = tracker(conn, "a", LA, NOW)
+    assert t.day_flags_7d[TODAY] == "none_partial"
+    note(conn, "d2", "2026-06-10T14:00:00Z")
+    status(conn, "d2", "2026-06-10T14:00:00Z", quote="No A/B/D's on night shift")
+    t = tracker(conn, "a", LA, NOW)
+    assert t.day_flags_7d[TODAY] == "none_reported" and t.today_count == 0
+
+
+def test_two_day_partials_do_not_make_a_none(conn):
+    for i, doc in enumerate(("d1", "d2")):
+        note(conn, doc, f"2026-06-10T0{8 + i}:00:00Z")
+        status(conn, doc, f"2026-06-10T0{8 + i}:00:00Z", quote="No A/B/D's on days")
+    assert tracker(conn, "a", LA, NOW).day_flags_7d[TODAY] == "none_partial"
+
+
+def test_partial_none_never_beats_a_count_or_a_block(conn):
+    note(conn, "d1", NIGHT)
+    status(conn, "d1", NIGHT, quote="No A/B/D's on day shift")
+    brady(conn, "d1", NIGHT, 1)
+    t = tracker(conn, "a", LA, NOW)
+    assert t.day_flags_7d[TODAY] == "count" and t.today_count == 1
+
+
+def test_partial_none_does_not_reset_since_last_event(conn):
+    note(conn, "d0", "2026-06-08T18:00:00Z")
+    brady(conn, "d0", "2026-06-08T18:00:00Z", 1)
+    before = tracker(conn, "a", LA, NOW)
+    note(conn, "d1", NIGHT)
+    status(conn, "d1", NIGHT, quote="No A/B/D's on day shift")
+    after = tracker(conn, "a", LA, NOW)
+    assert (after.since_last_text, after.last_event_date) == (before.since_last_text,
+                                                              before.last_event_date)
+    assert after.day_flags_7d[TODAY] == "none_partial"

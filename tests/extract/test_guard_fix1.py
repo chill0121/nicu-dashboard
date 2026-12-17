@@ -69,7 +69,7 @@ def test_long_period_in_quote_without_period_text_drops_the_row(quote):
 
 
 def test_rows_whose_fields_carry_the_date_or_period_are_kept():
-    note = "Had 1 B/D requiring gentle stim 12/13. 3 events overnight, 10 since admission."
+    note = "Had 1 B/D requiring gentle stim 12/13.\n3 events overnight, 10 since admission."
     kept, drops = apply_guard(facts(brady_events=[
         brady("Had 1 B/D requiring gentle stim 12/13", event_date_text="12/13"),
         brady("3 events overnight, 10 since admission", count=3, period_text="overnight"),
@@ -106,7 +106,6 @@ def status(quote, note=None):
     "Desats: none; brady: 2",
     "No events overnight, mom at bedside",
     "No events",
-    "VSS on room air. No events overnight",  # the status word is in another sentence
 ])
 def test_none_reported_rejected(quote):
     d = status(quote)
@@ -282,6 +281,11 @@ def order(quote, **values):
     return {**base, **values}
 
 
+def test_bare_none_takes_its_status_word_from_the_line():  # task 15 C (was rejected)
+    d = status("VSS on room air. No events overnight")
+    assert d.facts.brady_status == "none_reported"
+
+
 def test_previous_calories_are_rejected():
     quote = "feeds 22 cal; previously 24 cal"
     d = guard_details(facts(feeding_order=order(quote, cal_per_oz=24)), quote)
@@ -293,11 +297,10 @@ def test_previous_calories_are_rejected():
         assert guard_details(facts(feeding_order=order(q, cal_per_oz=24)), q).facts.feeding_order is None
 
 
-def test_order_volume_needs_the_leading_semicolon():  # G3
+def test_order_volume_bare_number_before_infuse_over():  # task 15 (was: dropped as unit_missing)
     quote = "Plan: goal 150; Infuse Over (min): 60 min"
     d = guard_details(facts(feeding_order=order(quote, volume_ml_per_feed=150)), quote)
-    assert d.facts.feeding_order is None
-    assert nonzero(d) == {("feeding_order", "unit_missing"): 1}
+    assert d.facts.feeding_order.volume_ml_per_feed == 150 and nonzero(d) == {}
 
 
 def test_intake_pair_must_be_the_cell_right_after_the_label():

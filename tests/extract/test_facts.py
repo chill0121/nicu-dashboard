@@ -100,7 +100,7 @@ V2_NOTE = (
     "Infuse Over (min): 60 min; Special Instructions: none.\n"
     "NG Day | 128(84.2)\nNG Night | 128(84.2)\n24 Hour Total | 256(168.4)\n"
     "IDFS Readiness: 2\nIDFS Quality: 3\n"
-    "Apnea/Bradycardia: no events overnight. Had 1 B/D requiring gentle stim 3/14. "
+    "Apnea/Bradycardia: no events overnight. Had 1 B/D requiring gentle stim 3/14.\n"
     "Continues to have occasional events, self-resolved."
 )
 

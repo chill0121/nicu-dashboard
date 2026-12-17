@@ -1,5 +1,5 @@
 {
- "_comment": "Synthetic only. apply_guard inputs and outputs recorded from the test suite before task 13 (reason counting). Regenerated in task 14a (facts-v2) only for intentional changes: idfs_text removed from feeds (cases 41, 42, 51, 52, 54 lose their nulled idfs_text count), a metric weight next to lb/oz is kept (case 10), an unnamed feed route becomes not_stated (cases 72, 108-116). Outputs must otherwise never change. Task 14 review fix round 1: a brady row with an ungrounded period_text is dropped (cases 41, 50, 51, 54), and a stated count with no number in the quote becomes count not stated (case 70).",
+ "_comment": "Synthetic only. apply_guard inputs and outputs recorded from the test suite before task 13 (reason counting). Regenerated in task 14a (facts-v2) only for intentional changes: idfs_text removed from feeds (cases 41, 42, 51, 52, 54 lose their nulled idfs_text count), a metric weight next to lb/oz is kept (case 10), an unnamed feed route becomes not_stated (cases 72, 108-116). Outputs must otherwise never change. Task 14 review fix round 1: a brady row with an ungrounded period_text is dropped (cases 41, 50, 51, 54), and a stated count with no number in the quote becomes count not stated (case 70). Task 15 (cases 117 on): scoped negation keeps a counted event beside a negated term, a single date before the quote is recovered into event_date_text, a count may have up to 3 qualifier words.",
  "cases": [
   {
    "drops": {
@@ -5583,6 +5583,617 @@
     "intakes": [],
     "measurements": [],
     "respiratory_support": null
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "B/D x 2, no apnea, self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Apnea: B/D x 2, no apnea, self resolved",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "B/D x 2, no apnea, self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "no apnea, B/D x 2"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Resp: no apnea, B/D x 2 today",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "no apnea, B/D x 2"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {
+    "brady_events": 1
+   },
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Resp: No A/B/D's overnight"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Resp: No A/B/D's overnight",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {
+    "brady_events": 1
+   },
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Resp: no events today"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Resp: no events today",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {
+    "brady_events": 1
+   },
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "denies apnea this week"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Resp: denies apnea this week",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Had 1 self resolving B/D in the past 24 hours"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Had 1 self resolving B/D in the past 24 hours",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Had 1 self resolving B/D in the past 24 hours"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Had A/B/D x2 overnight"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Had A/B/D x2 overnight",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Had A/B/D x2 overnight"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "2 B/Ds overnight"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "2 B/Ds overnight",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "2 B/Ds overnight"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "1 self-resolved A/B/D"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "1 self-resolved A/B/D",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "1 self-resolved A/B/D"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {
+    "brady_events": 1
+   },
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "Had 2 days of no B/D recorded"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Had 2 days of no B/D recorded",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "B/D x 2 self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Apnea: 12/:07 B/D x 2 self resolved",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": "12/:07",
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "B/D x 2 self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {
+    "brady_events": 1,
+    "brady_status": 1
+   },
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 2,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "B/D x 2 self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Apnea: 12/06 12/07 B/D x 2 self resolved",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "not_mentioned",
+    "brady_none_quote": null,
+    "brady_events": [],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   }
+  },
+  {
+   "drops": {},
+   "facts": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "02:15 B/D x 1 self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
+   },
+   "note": "Apnea: 02:15 B/D x 1 self resolved",
+   "out": {
+    "author_role": "physician_neonatology",
+    "feeds": [],
+    "idfs": [],
+    "feeding_order": null,
+    "intakes": [],
+    "brady_status": "events",
+    "brady_none_quote": null,
+    "brady_events": [
+     {
+      "count": 1,
+      "count_stated": true,
+      "time_text": null,
+      "event_date_text": null,
+      "period_text": null,
+      "stimulation": "none",
+      "quote": "02:15 B/D x 1 self resolved"
+     }
+    ],
+    "measurements": [],
+    "respiratory_support": null,
+    "events": []
    }
   }
  ]

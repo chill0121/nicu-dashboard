@@ -589,10 +589,10 @@ def test_new_sections_never_print_text(tmp_path):
     assert "02:15" not in out and "04:40" not in out
 
 
-def _status(conn, doc_id, at, status):
+def _status(conn, doc_id, at, status, quote=SENTINEL):
     with conn:
         conn.execute("INSERT INTO brady_status (patient_key, doc_id, at, status, quote)"
-                     " VALUES ('twin_a',?,?,?,?)", (doc_id, at, status, SENTINEL))
+                     " VALUES ('twin_a',?,?,?,?)", (doc_id, at, status, quote))
 
 
 def test_brady_status_counts_per_local_day(tmp_path):
@@ -654,6 +654,18 @@ def test_brady_day_flags_tokens(tmp_path):
     assert r["brady_days"]["-1"] == 0 and r["brady_days"]["-2"] is None
     out = format_report({"twin_a": r})
     assert "brady day flags: -6=ns -5=ns -4=ns -3=ns -2=some -1=none 0=count" in out
+    _assert_clean(out)
+
+
+def test_brady_day_flags_none_partial_token(tmp_path):
+    conn, cfg = _crafted(tmp_path)
+    _visit(conn, "a", "2031-03-31T18:00:00+00:00", "nurse")
+    _status(conn, "a", "2031-03-31T18:00:00+00:00", "none_reported", "No A/B/D's on day shift")
+    r = build(conn, cfg, NOW)["twin_a"]
+    assert r["brady_day_flags"]["0"] == "none_partial"
+    assert r["brady_days"]["0"] is None
+    out = format_report({"twin_a": r})
+    assert "0=none_partial" in out
     _assert_clean(out)
 
 
@@ -723,7 +735,7 @@ def test_feeding_card_presence(tmp_path):
 def test_synthetic_report_has_v2_sections(loaded):
     conn, cfg = loaded
     for r in build(conn, cfg, NOW).values():
-        assert set(r["brady_day_flags"].values()) <= {"count", "some", "none", "ns"}
+        assert set(r["brady_day_flags"].values()) <= {"count", "some", "none", "none_partial", "ns"}
         assert r["feeding_card"] == {"order": True, "volume": True, "idfs": True,
                                      "intake": True}
         assert set(r["followups_hidden"]) == {"lab", "note", "computed"}

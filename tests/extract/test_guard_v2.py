@@ -139,7 +139,6 @@ def test_plan_order_with_rates_interval_and_duration():
 
 @pytest.mark.parametrize(("quote", "values", "reason"), [
     ("Plan: feeds 24; 32; every 3 hours", {"volume_ml_per_feed": 32}, "unit_missing"),
-    ("Order: HMF; 32; Infuse Over: 60 min", {"volume_ml_per_feed": 32}, "unit_missing"),
     (ORDER_LINE, {"volume_ml_per_feed": 60}, "unit_mismatch"),  # the minutes, not the volume
     ("Plan: feeds 24; 32; every 3 hours", {"cal_per_oz": 24}, "unit_missing"),
     (ORDER_LINE, {"cal_per_oz": 36}, "out_of_range"),
@@ -153,8 +152,12 @@ def test_plan_order_with_rates_interval_and_duration():
 def test_order_numbers_need_their_unit_or_pattern(quote, values, reason):
     note = f"{quote}. Order: HMF; 32; Infuse Over: 60 min. Plan: feeds 24; 32; every 3 hours."
     d = guard_details(facts(feeding_order=order(quote, **values)), note)
-    assert d.facts.feeding_order is None
-    assert nonzero(d) == {("feeding_order", reason): 1} and d.drops == {"feeding_order": 1}
+    if "volume_ml_per_feed" in values:  # task 15: only the volume is nulled, the order stays
+        assert d.facts.feeding_order is not None
+        assert d.facts.feeding_order.volume_ml_per_feed is None and d.drops == {}
+    else:
+        assert d.facts.feeding_order is None and d.drops == {"feeding_order": 1}
+    assert nonzero(d) == {("feeding_order", reason): 1}
 
 
 def test_orders_are_never_feeds_and_feeds_unchanged():
@@ -289,7 +292,7 @@ def test_brady_count_rules(item, reason):
 
 
 def test_abbreviated_counts_are_read():
-    note = "Had 1 B/D requiring gentle stim 3/14. B/D x1 - self-resolved."
+    note = "Had 1 B/D requiring gentle stim 3/14.\nB/D x1 - self-resolved."
     kept, drops = apply_guard(facts(brady_events=[
         brady("Had 1 B/D requiring gentle stim 3/14", event_date_text="3/14", stimulation="tactile"),
         brady("B/D x1 - self-resolved"),

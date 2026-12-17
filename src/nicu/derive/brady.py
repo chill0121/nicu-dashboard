@@ -32,7 +32,9 @@ Counts per local day (and, the same way, for the last 24 hours):
   "some_count_not_stated" (None) when an event row without a count belongs to it; else
   "not_stated" (None) when an excluded event row blocks it; else
   "none_reported" (0) when a note written that day has brady_status none_reported with a
-  non-empty quote (the guard verified it); else "not_stated" (None). A dated row from an
+  non-empty quote (the guard verified it) that covers the whole day; else "none_partial"
+  (None) when the only none statements name a shift or time of day (see none_scope), else
+  "not_stated" (None). A dated row from an
   old note therefore never raises today's count.
 - The last 24 hours use rows of the notes written in [now - 24 h, now]: a row with a
   known event instant counts only if that instant is in the window; a date-only row
@@ -91,10 +93,12 @@ PHYSICIAN_ROLES = frozenset({"physician_neonatology", "physician_other"})
 FLAG_COUNT = "count"
 FLAG_SOME = "some_count_not_stated"
 FLAG_NONE = "none_reported"
+FLAG_NONE_PARTIAL = "none_partial"  # none reported for one shift / part of the day only
 FLAG_NOT_STATED = "not_stated"
-DAY_FLAGS = (FLAG_COUNT, FLAG_SOME, FLAG_NONE, FLAG_NOT_STATED)
+DAY_FLAGS = (FLAG_COUNT, FLAG_SOME, FLAG_NONE, FLAG_NONE_PARTIAL, FLAG_NOT_STATED)
 TEXT_SOME = "events noted, count not stated"
 TEXT_NONE = "none reported"
+TEXT_NONE_PARTIAL = "none reported for part of the day"
 TEXT_NOT_STATED = "not stated"
 
 # period_text vocabulary for "clearly at most 24 hours" (all other periods are excluded).
@@ -127,7 +131,7 @@ _MONTHS = {
 }  # fmt: skip
 # Dates are searched anywhere in the text ("12/13 at 0300", "Monday 12/14", "12.13").
 _RE_DATE_NUM = re.compile(
-    r"(?<![0-9/.\-])([0-9]{1,2})([/.\-])([0-9]{1,2})(?:\2([0-9]{4}|[0-9]{2}))?(?![0-9])",
+    r"(?<![0-9/.\-])([0-9]{1,2})([/.\-])(?::(?=[0-9]))?([0-9]{1,2})(?:\2([0-9]{4}|[0-9]{2}))?(?![0-9])",
     re.ASCII,
 )
 _RE_DATE_NAME = re.compile(
@@ -278,13 +282,33 @@ def event_time(time_text: str | None, written: datetime, tz: str) -> datetime | 
     return _local_instant(day - timedelta(days=1), hm, zone)
 
 
+# A none statement that names a shift or time of day covers only part of the day.
+_RE_DAY_SHIFT = re.compile(r"\bday\s+shift\b|\bdays\b", re.IGNORECASE)
+_RE_NIGHT_SHIFT = re.compile(r"\bnight\s+shift\b|\bnights\b", re.IGNORECASE)
+_RE_OTHER_SCOPE = re.compile(
+    r"\bthis\s+shift\b|\bam\b|\bpm\b|\bmorning\b|\bafternoon\b|\bevening\b", re.IGNORECASE
+)
+
+
+def none_scope(quote: str) -> tuple[bool, bool, bool]:
+    """(partial, names a day-shift word, names a night-shift word) for a none quote.
+
+    Partial: the quote holds a shift or time-of-day word (day shift, night shift, days,
+    nights, this shift, AM, PM, morning, afternoon, evening; word-bounded, any case).
+    "overnight", "today", "24 hours" and "past 24" do not make it partial."""
+    day = bool(_RE_DAY_SHIFT.search(quote))
+    night = bool(_RE_NIGHT_SHIFT.search(quote))
+    return day or night or bool(_RE_OTHER_SCOPE.search(quote)), day, night
+
+
 @dataclass
 class _Note:
     written: datetime
     raw_at: str
     day: date
     role: str | None = None
-    none_reported: bool = False
+    none_reported: bool = False  # a none statement for the whole day
+    none_scopes: tuple[bool, bool] | None = None  # partial none: (day shift, night shift)
 
 
 @dataclass
@@ -297,6 +321,8 @@ class _Row:
     time_text: str | None
     at: datetime | None  # known event instant
     quote: str = ""  # normalized
+    info: tuple = ()  # (doc_id, count_stated, event_date_text, period_text, raw quote): trace only
+    moved: bool = False  # copy-forward moved it to the first day its quote was seen
 
     @property
     def has_time(self) -> bool:
@@ -326,7 +352,12 @@ def _load_notes(conn: sqlite3.Connection, key: str, now: datetime, zone: ZoneInf
     ):
         n = notes.get(doc_id)
         if n is not None and status == NONE_REPORTED and isinstance(quote, str) and quote.strip():
-            n.none_reported = True
+            partial, day_shift, night_shift = none_scope(quote)
+            if not partial:
+                n.none_reported = True
+            else:
+                d, nt = n.none_scopes or (False, False)
+                n.none_scopes = (d or day_shift, nt or night_shift)
     return notes
 
 
@@ -339,7 +370,13 @@ def _instant_for(r: "_Row", tz: str, now: datetime) -> datetime | None:
 
 
 def _load_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime) -> tuple[list[_Row], int]:
-    rows, undatable = [], 0
+    rows, skipped = _scan_rows(conn, key, notes, tz, now)
+    return rows, sum(1 for _, _, why in skipped if why == "undatable")
+
+
+def _scan_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime):
+    """(event rows, skipped): skipped holds (note, row values, "undatable" | "no_count")."""
+    rows, skipped = [], []
     for doc_id, count, stated, time_text, date_text, period_text, quote in conn.execute(
         "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote"
         " FROM brady_events WHERE patient_key=?",
@@ -348,23 +385,27 @@ def _load_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime) -> tu
         note = notes.get(doc_id)
         if note is None:
             continue
+        vals = (doc_id, count, stated, time_text, date_text, period_text, quote)
         if count is None:
             if stated is None or stated:
+                skipped.append((note, vals, "no_count"))
                 continue
         elif count < 1:
+            skipped.append((note, vals, "no_count"))
             continue
         dated = date_text is not None
         day = parse_event_date(date_text, note.day) if dated else note.day
         if day is None:
-            undatable += 1
+            skipped.append((note, vals, "undatable"))
             continue
         excluded = period_text is not None and not period_is_short(period_text)
-        r = _Row(note, count, day, dated, excluded, time_text, None, normalize_quote(quote))
+        r = _Row(note, count, day, dated, excluded, time_text, None, normalize_quote(quote),
+                 (doc_id, stated, date_text, period_text, quote))
         rows.append(r)
     _copy_forward(rows)
     for r in rows:
         r.at = _instant_for(r, tz, now)
-    return rows, undatable
+    return rows, skipped
 
 
 def _copy_forward(rows: list[_Row]) -> None:
@@ -376,7 +417,7 @@ def _copy_forward(rows: list[_Row]) -> None:
             first[r.quote] = r.note.day
     for r in md:
         if r.note.day > first[r.quote]:
-            r.day, r.dated = first[r.quote], True
+            r.day, r.dated, r.moved = first[r.quote], True, True
 
 
 def _counted(r: _Row) -> bool:
@@ -404,13 +445,18 @@ def _flag(rows: list[_Row], notes: list[_Note]) -> tuple[str, int | None]:
         return FLAG_SOME, None
     if not blocked and any(n.none_reported for n in notes):
         return FLAG_NONE, 0
+    partials = [n.none_scopes for n in notes if n.none_scopes is not None]
+    if not blocked and partials:
+        both = any(d for d, _ in partials) and any(nt for _, nt in partials)
+        return (FLAG_NONE, 0) if both else (FLAG_NONE_PARTIAL, None)
     return FLAG_NOT_STATED, None
 
 
 def _text(flag: str, count: int | None) -> str:
     if flag == FLAG_COUNT:
         return f"{count} event" + ("" if count == 1 else "s")
-    return {FLAG_SOME: TEXT_SOME, FLAG_NONE: TEXT_NONE}.get(flag, TEXT_NOT_STATED)
+    return {FLAG_SOME: TEXT_SOME, FLAG_NONE: TEXT_NONE,
+            FLAG_NONE_PARTIAL: TEXT_NONE_PARTIAL}.get(flag, TEXT_NOT_STATED)
 
 
 def _last_event_at(rows: list[_Row], zone: ZoneInfo) -> datetime | None:
@@ -520,3 +566,64 @@ def tracker(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Brady
         last_event_date=last_day,
         undatable_rows=undatable,
     )
+
+
+@dataclass(frozen=True)
+class TracedRow:
+    """One brady row as the tracker treats it (trace command only; holds the raw quote)."""
+
+    doc_id: str
+    note_day: date
+    count: int | None
+    count_stated: int | None
+    event_date_text: str | None
+    period_text: str | None
+    time_text: str | None
+    quote: str
+    treatment: str  # counted | copy-forward | undatable | attributed | no_count
+    day: date | None  # the local date the row belongs to (None: undatable / no count)
+    excluded: bool  # period longer than 24 h: counts for nothing
+
+
+@dataclass(frozen=True)
+class TracedNote:
+    doc_id: str
+    written: datetime
+    day: date
+    role: str | None
+    none_reported: bool
+    none_scopes: tuple[bool, bool] | None
+
+
+def trace(conn: sqlite3.Connection, key: str, tz: str, now: datetime):
+    """(notes, rows, flags): every visit note, every brady row with its treatment, and the
+    day flag function inputs. Same loading code as `tracker`."""
+    now = aware_utc(now, NAIVE_NOW)
+    zone = ZoneInfo(tz)
+    notes = _load_notes(conn, key, now, zone)
+    rows, skipped = _scan_rows(conn, key, notes, tz, now)
+    out: list[TracedRow] = []
+    for r in rows:
+        doc_id, stated, date_text, period_text, quote = r.info
+        if r.moved:
+            how = "copy-forward"
+        elif r.day != r.note.day:
+            how = "attributed"
+        else:
+            how = "counted"
+        out.append(TracedRow(doc_id, r.note.day, r.count, stated, date_text, period_text,
+                             r.time_text, quote, how, r.day, r.excluded))
+    for note, (doc_id, count, stated, time_text, date_text, period_text, quote), why in skipped:
+        out.append(TracedRow(doc_id, note.day, count, stated, date_text, period_text,
+                             time_text, quote, why, None, False))
+    traced_notes = {
+        d: TracedNote(d, n.written, n.day, n.role, n.none_reported, n.none_scopes)
+        for d, n in notes.items()
+    }
+    return traced_notes, out, (notes, rows)
+
+
+def day_flag(inner, day: date) -> tuple[str, int | None]:
+    """The tracker's flag and count for one local day, from trace()'s third value."""
+    notes, rows = inner
+    return _flag([r for r in rows if r.day == day], [n for n in notes.values() if n.day == day])
