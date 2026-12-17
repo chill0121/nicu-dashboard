@@ -6,7 +6,8 @@
 {#- The last three words (the time) stay together with the tag. -#}
 {% macro val(text, name) -%}
 {%- set w = text.split(' ') -%}
-{%- if w|length > 3 %}{{ w[:-3]|join(' ') }} <span class="nowrap">{{ w[-3:]|join(' ') }}{{ tag(name) }}</span>
+{%- if ' · ' in text %}{{ text.rsplit(' · ', 1)[0] }} <span class="nowrap">· {{ text.rsplit(' · ', 1)[1] }}{{ tag(name) }}</span>
+{%- elif w|length > 3 %}{{ w[:-3]|join(' ') }} <span class="nowrap">{{ w[-3:]|join(' ') }}{{ tag(name) }}</span>
 {%- else %}<span class="nowrap">{{ text }}{{ tag(name) }}</span>{% endif -%}
 {%- endmacro %}
 <article class="card" aria-labelledby="h-{{ card.key }}">

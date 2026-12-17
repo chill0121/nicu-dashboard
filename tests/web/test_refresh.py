@@ -104,7 +104,8 @@ def make(db, run, clock=None):
     path = conn.execute("PRAGMA database_list").fetchone()["file"]
     clock = clock or Clock()
     app = create_app(
-        cfg, conn_factory=lambda: _open(path), clock=clock, deployed=True, refresh_run=run
+        cfg, conn_factory=lambda: _open(path), clock=clock, deployed=True, refresh_run=run,
+        allow_headerless_posts=True,
     )
     return TestClient(app), app.state.refresh
 

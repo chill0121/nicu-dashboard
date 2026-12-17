@@ -134,3 +134,16 @@ def test_cli_refuses_symlink_to_real_dir(tmp_path, monkeypatch):
 def test_cli_refuses_real_default_by_constant():
     assert cli._is_real_data_dir(DEFAULT_DATA_DIR)
     assert cli._is_real_data_dir(DEFAULT_DATA_DIR / "sub")
+
+
+def test_load_records_one_successful_sync_run(loaded):
+    conn, stay, _ = loaded
+    rows = conn.execute("SELECT status, finished_at FROM sync_runs").fetchall()
+    assert len(rows) == 1 and rows[0]["status"] == "ok" and rows[0]["finished_at"]
+    assert _n(conn, "sync_patient_results") == len(stay.resources)
+
+
+def test_reload_adds_a_run_but_status_stays_ok(loaded):
+    conn, stay, _ = loaded
+    load_synthetic(conn, stay, NOW)
+    assert _n(conn, "sync_runs", extra=" WHERE status='ok'") == 2

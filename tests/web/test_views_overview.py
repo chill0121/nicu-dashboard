@@ -85,9 +85,8 @@ def test_weight_with_signed_change_and_trend(shared):
     conn, cfg, _ = shared
     c = card(build_overview(conn, cfg, NOW), "twin_a")
     assert c.weight_text.endswith(" g") and c.weight_text != "not stated"
-    assert c.weight_change_text[0] in "+-−" or c.weight_change_text.startswith(
-        "no change"
-    )
+    assert c.weight_change_text.startswith(("Up ", "Down ", "No change"))
+    assert "(" not in c.weight_change_text
     assert 1 < len(c.trend) <= 7
     assert c.tags["weight_text"] in ("from note", "")  # flowsheet values carry no tag (6b)
 

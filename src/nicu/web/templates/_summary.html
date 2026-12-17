@@ -5,26 +5,43 @@
   <h2 id="h-summary">Summary of the stay so far</h2>
   {% if sm.none_yet %}
   <p class="muted">No summary yet. The first one appears after the next daily run.</p>
-  {% else %}
-  <p class="muted">AI summary, checked against the notes</p>
-  <p class="muted">Through {{ sm.through_text }}</p>
-  <p class="muted">Written {{ sm.generated_text }}</p>
-  {% if sm.stale %}<p class="status-note">This summary is from {{ sm.generated_text }}. A newer one will appear after the next daily run.</p>{% endif %}
-  {% endif %}
   <p class="summary-disclaimer"><strong>Not medical advice. Ask the care team.</strong></p>
-  {% for title, items in sm.sections %}
-  <div class="summary-section">
-    <h3>{{ title }}</h3>
+  {% else %}
+  <div class="summary-meta">
+    <p class="muted">AI summary, checked against the notes. <strong>Not medical advice. Ask the care team.</strong></p>
+    <p class="muted">Written {{ sm.generated_text }}. Covers notes through {{ sm.through_text }}.</p>
+  </div>
+  {% if sm.stale %}<p class="notice"><span aria-hidden="true">&#9432;</span> This summary may be out of date. A newer one appears after the next daily run.</p>{% endif %}
+  {% endif %}
+  {% macro section_items(items) %}
     <ul class="plain">
-      {% for it in items %}
+      {% for it in items[:4] %}{{ one_item(it) }}{% endfor %}
+    </ul>
+    {% if items|length > 4 %}
+    <details class="explain summary-more"><summary>Show {{ items|length - 4 }} more</summary>
+      <ul class="plain">{% for it in items[4:] %}{{ one_item(it) }}{% endfor %}</ul>
+    </details>
+    {% endif %}
+  {% endmacro %}
+  {% macro one_item(it) %}
       <li class="summary-item">
         <p>{{ it.text }}</p>
-        {% if it.sources %}<p class="muted summary-sources">Based on:
-          {% for s in it.sources %}<a href="{{ s.href }}">{{ s.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+        {% if it.sources %}<p class="muted summary-sources"><span>Based on:</span>
+          {% for s in it.sources %}<a href="{{ s.href }}">{{ s.label }}</a>{% if not loop.last %}<span aria-hidden="true"> &middot; </span>{% endif %}{% endfor %}</p>{% endif %}
       </li>
-      {% endfor %}
-    </ul>
+  {% endmacro %}
+  {% for title, items in sm.sections %}
+  {% if title in sm.folded %}
+  <details class="summary-section summary-fold">
+    <summary><h3>{{ title }}</h3></summary>
+    {{ section_items(items) }}
+  </details>
+  {% else %}
+  <div class="summary-section">
+    <h3>{{ title }}</h3>
+    {{ section_items(items) }}
   </div>
+  {% endif %}
   {% endfor %}
   {% if sm.last_attempt_failed %}<p class="status-note">The latest attempt did not produce a summary; showing the last good one.</p>{% endif %}
   {% if r.state == "running" %}
@@ -36,6 +53,7 @@
   {% if is_parent %}
   <form method="post" action="/patient/{{ key }}/summary" hx-post="/patient/{{ key }}/summary" hx-target="#summary" hx-swap="outerHTML" hx-disabled-elt="find button">
     <button type="submit" class="button">Regenerate now</button>
+    <p class="muted summary-hint">A new summary is also written every morning.</p>
   </form>
   {% endif %}
   {% endif %}

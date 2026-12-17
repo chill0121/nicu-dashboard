@@ -13,3 +13,9 @@
   window.addEventListener("hashchange", function () { openFor(location.hash); });
   openFor(location.hash);
 })();
+
+// Goals and questions start closed on phones and open from 720 px.
+(function () {
+  if (!window.matchMedia || !window.matchMedia("(min-width: 720px)").matches) return;
+  document.querySelectorAll("details.summary-fold").forEach(function (d) { d.open = true; });
+})();

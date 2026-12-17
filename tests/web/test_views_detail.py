@@ -73,7 +73,7 @@ def test_header_matches_overview_card(shared):
     assert d.header.key == "twin_a" and d.header.label == "Twin A"
     assert d.header.age_text == card.age_text
     assert d.header.stay_text == card.stay_text
-    assert d.summary is None
+    assert d.summary.none_yet is True
 
 
 def test_growth_series_cover_the_stay(shared):
@@ -282,7 +282,7 @@ def test_sparse_twin_has_empty_lists_and_not_stated_texts(empty):
                  d.feeding.intake_text, d.header.stay_text):  # fmt: skip
         assert text == "not stated"
     assert d.brady.text and len(d.brady.strip) == 7
-    assert d.summary is None
+    assert d.summary.none_yet is True
 
 
 def test_naive_now_rejected(shared):

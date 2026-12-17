@@ -9,6 +9,7 @@ from nicu.extract.facts import rebuild_fact_tables
 from nicu.extract.schema import PROMPT_VERSION
 from nicu.normalize import rebuild_normalized
 from nicu.store.raw import upsert_raw
+from nicu.store.runs import PatientResult, finish_run, record_patient_result, start_run
 from nicu.synthetic.generator import SyntheticStay
 
 MODEL = "synthetic"
@@ -48,6 +49,11 @@ def load_synthetic(conn: sqlite3.Connection, stay: SyntheticStay, now: datetime)
                      facts.model_dump_json(), now.isoformat()),
                 )
         add(rebuild_fact_tables(conn, key))
+    # One successful sync run, so the invented UI shows a real "Updated" time.
+    run_id = start_run(conn, "synthetic", now)
+    for key in stay.resources:
+        record_patient_result(conn, run_id, key, PatientResult("ok"))
+    finish_run(conn, run_id, now)
     return totals
 
 

@@ -139,20 +139,37 @@ def _events(conn, key, tz, end):
 
 
 def _labs(conn, key, tz, end):
-    marks = ",".join("?" * len(followups._LAB_FLAGS))
+    """Per test: the latest value (flagged or not) and every earlier flagged value.
+
+    So the model can see "flagged Dec 9, normal Dec 14" and never present the old value as
+    current. Tests are told apart by code (name when there is no code).
+    """
+    marks = followups._LAB_FLAGS
+    rows = []
     for r in conn.execute(
         "SELECT resource_id, code, name, value, value_text, unit, flag, at FROM labs "
-        f"WHERE patient_key=? AND flag IN ({marks}) ORDER BY at, rowid",
-        (key, *followups._LAB_FLAGS),
+        "WHERE patient_key=? AND at IS NOT NULL ORDER BY at, rowid",
+        (key,),
     ):
-        day = local_day(r["at"], tz)
-        if day > end:
+        if local_day(r["at"], tz) <= end:
+            rows.append(r)
+    latest: dict[str, sqlite3.Row] = {}
+    for r in rows:
+        latest[r["code"] or r["name"] or ""] = r
+    for r in rows:
+        is_latest = latest[r["code"] or r["name"] or ""] is r
+        flagged = r["flag"] in marks
+        if not (is_latest or flagged):
             continue
+        day = local_day(r["at"], tz)
         name = r["name"] if r["name"] and followups._SAFE_NAME.fullmatch(r["name"]) else "Lab"
         value = _num(r["value"]) if r["value"] is not None else _compact(r["value_text"])
         unit = r["unit"] if r["unit"] and followups._SAFE_NAME.fullmatch(r["unit"]) else ""
-        yield TimelineItem(f"lab:{r['resource_id'] or r['code'] + '@' + r['at']}", day, "lab",
-                           f"{name} {value} {unit}".strip() + f" (flag {r['flag']})")
+        note = f"flag {r['flag']}" if flagged else "not flagged"
+        if is_latest:
+            note += ", latest for this test"
+        yield TimelineItem(f"lab:{r['resource_id'] or (r['code'] or '') + '@' + r['at']}", day,
+                           "lab", f"{name} {value} {unit}".strip() + f" ({note})")
 
 
 def build_timeline(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> list[TimelineItem]:

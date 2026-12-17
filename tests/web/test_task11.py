@@ -8,7 +8,6 @@ from datetime import timedelta
 from html.parser import HTMLParser
 from types import SimpleNamespace
 
-import pytest
 from fastapi.testclient import TestClient
 
 from nicu.summary import store
@@ -59,7 +58,7 @@ class Fake:
 def make(conn, cfg, run=None, clock=None):
     path = conn.execute("PRAGMA database_list").fetchone()["file"]
     app = create_app(cfg, conn_factory=lambda: _open(path), clock=clock or (lambda: NOW),
-                     deployed=True, refresh_run=lambda: 0,
+                     deployed=True, refresh_run=lambda: 0, allow_headerless_posts=True,
                      summary_run=run or Fake())
     return TestClient(app), app
 
@@ -120,7 +119,7 @@ def test_all_four_sections_and_every_href_resolves(db):
         assert title in block
     assert "AI summary, checked against the notes" in block
     assert "Not medical advice. Ask the care team." in block
-    assert "Through " in block
+    assert "Covers notes through " in block
     p = Ids()
     p.feed(r.text)
     in_block = re.findall(r'href="(#[^"]+)"', block)
@@ -167,11 +166,12 @@ def test_stale_label(db):
     save(conn, full_facts(conn), created=NOW - timedelta(hours=40))
     r, *_ = get(conn, cfg)
     t = text_of(summary_block(r.text))
-    assert "A newer one will appear after the next daily run." in t
-    assert "This summary is from" in t
+    assert "A newer one appears after the next daily run." in t
+    assert "This summary may be out of date." in t
+    assert 'class="notice"' in summary_block(r.text)
     save(conn, full_facts(conn), created=NOW - timedelta(hours=35))
     t = text_of(summary_block(get(conn, cfg)[0].text))
-    assert "A newer one will appear" not in t
+    assert "A newer one appears" not in t
 
 
 def test_html_in_summary_is_escaped(db):
@@ -261,7 +261,7 @@ def test_cooldown_text(db):
 def test_family_403_no_button_no_run(db):
     conn, cfg = db
     fake = Fake()
-    client, app = make(conn, cfg, run=fake)
+    client, _ = make(conn, cfg, run=fake)
     r = client.post(f"/patient/{KEY}/summary", headers=FAMILY)
     assert r.status_code == 403
     page = client.get(f"/patient/{KEY}", headers=FAMILY).text
@@ -319,7 +319,7 @@ def test_locked_message(db):
 
 def test_non_htmx_post_redirects(db):
     conn, cfg = db
-    client, app = make(conn, cfg)
+    client, _ = make(conn, cfg)
     r = client.post(f"/patient/{KEY}/summary", headers=PARENT, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/patient/{KEY}#summary"
 

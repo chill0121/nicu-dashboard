@@ -45,6 +45,7 @@ def make_client(conn, cfg):
         conn_factory=lambda: _open(path),
         clock=lambda: NOW,
         deployed=True,
+        allow_headerless_posts=True,
     )
     return TestClient(app)
 

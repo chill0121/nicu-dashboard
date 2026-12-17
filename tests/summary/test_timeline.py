@@ -52,8 +52,26 @@ def test_other_kinds_are_compact_lines_without_note_text(tmp_path):
     assert "order:2026-12-08" in items and "intake:2026-12-08" in items
     assert [r for r in items if r.startswith("resp:")] == ["resp:2026-12-07", "resp:2026-12-09"]
     assert len([r for r in items if r.startswith("event:")]) == 1  # copy-forward is one event
-    assert "lab:lab1" in items and "lab:lab2" not in items  # flagged labs only
+    assert "lab:lab1" in items and "lab:lab2" in items  # flagged, and the latest of each test
     assert "RAWQUOTE" not in "".join(i.text for i in items.values())
     ev = next(i for i in items.values() if i.kind == "event")
     assert "SENTINEL-QUOTE" in ev.text and ev.day.isoformat() == "2026-12-08"
     assert all("\n" not in i.text for i in items.values())
+
+
+def test_labs_have_latest_value_and_earlier_flagged_one(tmp_path):
+    conn = make_db(tmp_path)
+    conn.executescript("""
+    INSERT INTO labs (patient_key, resource_id, code, name, value, unit, flag, at) VALUES
+      ('a','h1','hgb','Hemoglobin',8.9,'g/dL','L','2026-12-05T18:00:00Z'),
+      ('a','h2','hgb','Hemoglobin',10.5,'g/dL','','2026-12-07T18:00:00Z'),
+      ('a','h3','hgb','Hemoglobin',13.1,'g/dL','','2026-12-09T18:00:00Z'),
+      ('a','n1','na','Sodium',139,'mmol/L','','2026-12-10T18:00:00Z'),
+      ('b','x1','hgb','Hemoglobin',5.0,'g/dL','L','2026-12-09T18:00:00Z');
+    """)
+    labs = {i.ref: i for i in build_timeline(conn, "a", TZ, NOW) if i.kind == "lab"}
+    assert set(labs) == {"lab:h1", "lab:h3", "lab:n1"}  # h2 is neither flagged nor latest
+    assert "8.9" in labs["lab:h1"].text and "flag L" in labs["lab:h1"].text
+    assert "13.1" in labs["lab:h3"].text and "latest" in labs["lab:h3"].text
+    assert labs["lab:h3"].day.isoformat() == "2026-12-09"
+    assert "5" not in labs["lab:n1"].text.replace("139", "")

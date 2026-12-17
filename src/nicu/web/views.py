@@ -215,6 +215,9 @@ class SummaryItemVM:
     sources: list[SourceLinkVM]
 
 
+SUMMARY_VISIBLE_ITEMS = 4
+
+
 @dataclass(frozen=True)
 class SummaryVM:
     through_text: str
@@ -223,6 +226,7 @@ class SummaryVM:
     stale: bool
     none_yet: bool
     last_attempt_failed: bool
+    folded: frozenset[str] = frozenset()  # section titles that sit in a closed-on-phones fold
 
 
 @dataclass(frozen=True)
@@ -235,6 +239,7 @@ class DetailVM:
     labs: list[LabVM]
     notes: list[NoteVM]
     summary: SummaryVM | None = None
+    unreviewed_followups: int = 0
     has_data: bool = True  # False: nothing at all was read from the notes or flowsheet
     notes_shown: int = NOTES_SHOWN
 
@@ -351,13 +356,13 @@ def _weight_texts(g) -> tuple[str, str, list[float]]:
     if g.change_g is None:
         change = NOT_STATED
     elif round(g.change_g) == 0:
-        change = "no change since last weight"
+        change = "No change since the last weight"
     else:
         grams = f"{abs(g.change_g):,.0f}"
         if g.change_g < 0:
-            change = f"\u2212{grams} g (down {grams} g) since last weight"
+            change = f"Down {grams} g since the last weight"
         else:
-            change = f"+{grams} g (up {grams} g) since last weight"
+            change = f"Up {grams} g since the last weight"
     return fmt_weight(g.latest.value), change, [p.value for p in g.trend_7d]
 
 
@@ -852,10 +857,12 @@ def build_detail(
     items = followups.visible(followups.compute(conn, key, tz, now), now)
     intake_series = _intake_series(conn, key, tz, now)
     notes = _notes(conn, key, tz, now)
+    fvms = [_followup_vm(i, tz, now) for i in items]
     return DetailVM(
         header=HeaderVM(key, p.label, age_text, stay_text),
         has_data=card.has_data,
-        followups=[_followup_vm(i, tz, now) for i in items],
+        followups=fvms,
+        unreviewed_followups=sum(1 for f in fvms if not f.reviewed),
         growth=GrowthVM(
             weight=[
                 (local_day(x.at, tz), x.value)
@@ -910,6 +917,7 @@ def build_detail(
 
 
 SUMMARY_STALE_AFTER = timedelta(hours=36)
+SUMMARY_FOLDED = frozenset({"Goals", "Questions to ask the care team"})
 SUMMARY_SECTIONS = (
     ("progress", "Progress"),
     ("concerns", "Concerns"),
@@ -945,8 +953,8 @@ def local_date_for(cfg: Config, now: datetime) -> str:
     return aware_utc(now, NAIVE_NOW).astimezone(ZoneInfo(cfg.timezone)).date().isoformat()
 
 
-def _note_labels(conn, key: str, tz: str, ids: set[str]) -> dict[str, str]:
-    """doc_id -> "progress note, Dec 14" for notes that are listed on the page."""
+def _note_labels(conn, key: str, tz: str, ids: set[str]) -> dict[str, tuple[str, str]]:
+    """doc_id -> ("progress note, Dec 14", "progress note, Dec 14, 4:30 PM") for listed notes."""
     out = {}
     for r in conn.execute(
         "SELECT doc_id, type_label, written_at FROM notes WHERE patient_key=?", (key,)
@@ -956,11 +964,12 @@ def _note_labels(conn, key: str, tz: str, ids: set[str]) -> dict[str, str]:
         kind = (r["type_label"] or "note").lower()
         kind = kind[:-1] if kind.endswith("notes") else kind
         written = _parse(r["written_at"])
-        out[r["doc_id"]] = (
-            f"{kind}, {written.astimezone(ZoneInfo(tz)):%b} {written.astimezone(ZoneInfo(tz)).day}"
-            if written
-            else kind
-        )
+        if written is None:
+            out[r["doc_id"]] = (kind, kind)
+            continue
+        local = written.astimezone(ZoneInfo(tz))
+        day = f"{kind}, {local:%b} {local.day}"
+        out[r["doc_id"]] = (day, f"{day}, {local:%-I:%M %p}")
     return out
 
 
@@ -984,20 +993,20 @@ def _ref_docs(conn, key: str, tz: str) -> tuple[dict[str, str], dict[str, str]]:
 
 def _source_links(
     refs: list[str],
-    notes: dict[str, str],
+    notes: dict[str, tuple[str, str]],
     docs: tuple[dict[str, str], dict[str, str]],
     has_data: bool,
 ) -> list[SourceLinkVM]:
-    out: list[SourceLinkVM] = []
+    out: list[tuple[SourceLinkVM, str]] = []  # (link, label with time)
 
-    def add(label: str, href: str) -> None:
+    def add(label: str, href: str, long: str | None = None) -> None:
         link = SourceLinkVM(label, href)
-        if link not in out:
-            out.append(link)
+        if all(x[0] != link for x in out):
+            out.append((link, long or label))
 
     def note_or(doc: str | None, fallback_label: str) -> None:
         if doc in notes:
-            add(notes[doc], f"#note-{doc}")
+            add(notes[doc][0], f"#note-{doc}", notes[doc][1])
         else:
             add(fallback_label, "#notes")
 
@@ -1012,7 +1021,12 @@ def _source_links(
             note_or(docs[0].get(ref), "care team notes")
         elif prefix == "resp":
             note_or(docs[1].get(ref), "breathing support in the notes")
-    return out
+    names = [link.label for link, _ in out]
+    # Two links that would read the same get the time added.
+    return [
+        SourceLinkVM(long, link.href) if names.count(link.label) > 1 else link
+        for link, long in out
+    ]
 
 
 def build_summary(
@@ -1048,10 +1062,11 @@ def build_summary(
         if items:
             sections.append((title, items))
     return SummaryVM(
-        through_text=fmt_when(through, now, tz) if through else NOT_STATED,
+        through_text=_fmt_local(through, tz) if through else NOT_STATED,
         generated_text=fmt_when(created, now, tz),
         sections=sections,
         stale=now - created > SUMMARY_STALE_AFTER,
         none_yet=False,
         last_attempt_failed=failed,
+        folded=SUMMARY_FOLDED,
     )

@@ -11,7 +11,7 @@ from nicu.summary.schema import OUTPUT_SCHEMA
 
 __all__ = ["MAX_TOKENS", "PROMPT_VERSION", "SYSTEM_PROMPT", "build_request"]
 
-PROMPT_VERSION = "summary-v1"
+PROMPT_VERSION = "summary-v2"
 MAX_TOKENS = 4000
 
 SYSTEM_PROMPT = """\
@@ -34,6 +34,13 @@ source. Never convert units.
 - Prefer "not stated" over guessing. When the sources say nothing for a section, return an \
 empty list for it.
 - At most 6 items per section.
+- Currency: a concern must be current as of the newest sources. When something was abnormal \
+earlier and the latest value is normal or improved, say so in progress, or leave it out of \
+concerns, and never ask about it as if it were still open.
+- For every lab or measurement item, state the latest value and its day (for example \
+"on Dec 14"). For a test, cite the latest value's reference; an earlier flagged value may be \
+cited too, with its own day.
+- Do not describe a trend (rising, falling, steady) from only two points.
 
 Sections:
 - progress: what has gone well or changed, such as growth, feeding and breathing.

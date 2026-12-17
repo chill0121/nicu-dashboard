@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
@@ -19,7 +20,12 @@ from nicu.config import Config
 from nicu.derive import brady, followups
 from nicu.web.auth import Identity, require_parent, resolve_identity
 from nicu.web.charts import bar_strip, day_marks, fmt_num, line_chart, sparkline
-from nicu.web.refresh import EXIT_LOCKED, RefreshRunner, default_run, default_summary_run
+from nicu.web.refresh import (
+    EXIT_LOCKED,
+    RefreshRunner,
+    default_run,
+    default_summary_run,
+)
 from nicu.web.views import (
     NEVER,
     SHOW_DRIVE_WEATHER,
@@ -35,6 +41,55 @@ FORBIDDEN_BODY = "Not allowed."  # generic: no email, name or config value
 
 
 WEB_DIR = Path(__file__).parent
+
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    # No inline script or style anywhere: HTMX is told not to inject its indicator
+    # <style> or use eval (see the htmx-config meta in base.html).
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    ),
+}
+
+
+def _host_of(value: str) -> str | None:
+    """Host[:port] of an Origin or Referer value; None when absent or unparseable."""
+    try:
+        return urlsplit(value).netloc.lower() or None
+    except ValueError:
+        return None
+
+
+def same_origin_ok(headers, allow_headerless: bool) -> bool:
+    """Same-origin rule for state-changing requests (CSRF; users carry an Access cookie).
+
+    Deny when any of Sec-Fetch-Site, Origin or Referer says cross-site (Sec-Fetch-Site
+    must be same-origin or none; Origin/Referer host must equal the Host header). When
+    none of the three is present (a non-browser client) allow only if allow_headerless.
+    """
+    site = headers.get("sec-fetch-site")
+    origin = headers.get("origin")
+    referer = headers.get("referer")
+    if site is None and origin is None and referer is None:
+        return allow_headerless
+    if site is not None and site.lower() not in ("same-origin", "none"):
+        return False
+    host = (headers.get("host") or "").lower()
+    for value in (origin, referer):
+        if value is not None and (not host or _host_of(value) != host):
+            return False
+    return True
+
+
+def _harden(response):
+    for k, v in SECURITY_HEADERS.items():
+        response.headers[k] = v
+    return response
 
 
 def intake_strip(marks) -> str:
@@ -67,6 +122,7 @@ def create_app(
     deployed: bool = False,
     refresh_run: Callable[[], int] | None = None,
     summary_run: Callable[[str], int] | None = None,
+    allow_headerless_posts: bool = False,
 ) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cfg = cfg
@@ -106,14 +162,20 @@ def create_app(
         identity = resolve_identity(request.headers, cfg.web, deployed)
         request.state.identity = identity
         if identity is None and request.url.path not in OPEN_PATHS:
-            return PlainTextResponse(FORBIDDEN_BODY, status_code=403)
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        return response
+            return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
+        if request.method not in SAFE_METHODS and not same_origin_ok(
+            request.headers, allow_headerless_posts
+        ):
+            return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
+        try:
+            response = await call_next(request)
+        except Exception:  # noqa: BLE001 - answer generically, never echo details
+            response = PlainTextResponse("Server error.", status_code=500)  # no details
+        return _harden(response)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):
-        return PlainTextResponse("Server error.", status_code=500)  # never echo details
+        return _harden(PlainTextResponse("Server error.", status_code=500))
 
     @app.get("/healthz")
     def healthz():

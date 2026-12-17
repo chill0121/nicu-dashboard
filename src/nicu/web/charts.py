@@ -9,7 +9,7 @@ from datetime import date
 from html import escape
 
 _PAD = 4
-_TICK = 13  # viewBox units; shown at about 0.9 scale on a phone, so 11 px or more
+_TICK = 15  # viewBox units; at 360 px wide the chart is nearly 1:1, so 12 px or more
 
 
 def _fmt(v: float) -> str:

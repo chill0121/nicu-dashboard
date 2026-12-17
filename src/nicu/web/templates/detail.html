@@ -17,6 +17,7 @@
   <h1>{{ vm.header.label }}</h1>
   <p class="muted">Age: {{ vm.header.age_text }}</p>
   <p class="muted">{% if vm.header.stay_text == "not stated" %}Time in NICU: not stated{% else %}{{ vm.header.stay_text }}{% endif %}</p>
+  {% if vm.unreviewed_followups %}<p class="followup-chip"><a href="#followups">{{ vm.unreviewed_followups }} follow-up{{ "" if vm.unreviewed_followups == 1 else "s" }} below</a></p>{% endif %}
 </section>
 
 <nav aria-label="On this page">

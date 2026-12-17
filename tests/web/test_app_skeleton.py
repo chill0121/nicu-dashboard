@@ -34,6 +34,7 @@ def client(deployed=True, dev_user=None):
         conn_factory=lambda: sqlite3.connect(":memory:"),
         clock=lambda: NOW,
         deployed=deployed,
+        allow_headerless_posts=True,
         refresh_run=lambda: 0,  # never the real pipeline
     )
     return TestClient(app)

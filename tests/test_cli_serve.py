@@ -45,3 +45,9 @@ def test_serve_port_and_deployed(tmp_path):
     assert run.call_args.kwargs["port"] == 9001
     assert run.call_args.kwargs["host"] == "127.0.0.1"
     assert ca.call_args.kwargs["deployed"] is True
+
+
+def test_serve_keeps_headerless_posts_off(tmp_path):
+    with patch("uvicorn.run"), patch("nicu.web.app.create_app") as ca:
+        main(["serve", "--config", str(_cfg(tmp_path)), "--deployed"])
+    assert "allow_headerless_posts" not in ca.call_args.kwargs  # default False stays

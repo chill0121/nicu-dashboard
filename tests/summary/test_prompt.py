@@ -19,7 +19,7 @@ def inputs(note_text="Gained weight.", quote="Weight 1,250 g"):
 
 def test_request_shape():
     req = build_request("m", inputs())
-    assert PROMPT_VERSION == "summary-v1"
+    assert PROMPT_VERSION == "summary-v2"
     assert req["model"] == "m" and req["max_tokens"] == 4000
     assert req["output_config"] == {
         "effort": "low", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}
@@ -74,3 +74,12 @@ def test_first_physician_and_dietitian_notes_included_once():
                       i.through_note_at, i.est_tokens)
     content = build_request("m", i)["messages"][0]["content"]
     assert content.count("<note ") == 3
+
+
+def test_v2_prompt_has_currency_rules():
+    t = " ".join(SYSTEM_PROMPT.split())
+    assert "current as of the newest sources" in t
+    assert "latest value is normal or improved" in t
+    assert "never ask about it as if it were still open" in t
+    assert "state the latest value and its day" in t
+    assert "Do not describe a trend" in t and "two points" in t
