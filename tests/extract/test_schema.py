@@ -20,7 +20,7 @@ FREE_TEXT_FIELDS = {"quote", "time_text", "period_text", "event_date_text", "bra
 
 
 def test_prompt_version():
-    assert PROMPT_VERSION == "facts-v2"
+    assert PROMPT_VERSION == "facts-v3"
 
 
 def test_validates_canned_example():
@@ -116,7 +116,7 @@ def test_schema_holds_only_fixed_vocabulary():
 
 
 def test_schema_is_transform_schema_with_every_field_required():
-    expected = anthropic.transform_schema(NoteFacts)
+    expected = schema._denull(anthropic.transform_schema(NoteFacts))
     for _, node in _walk(expected):
         if isinstance(node, dict) and isinstance(node.get("properties"), dict):
             node["required"] = list(node["properties"])
@@ -148,7 +148,7 @@ def test_v2_fields_in_schema():
     assert "idfs_text" not in json.dumps(OUTPUT_SCHEMA)
     brady = defs["BradyEvent"]["properties"]
     assert {"count_stated", "event_date_text"} <= set(brady)
-    assert {"type": "null"} in brady["count"]["anyOf"]
+    assert brady["count"]["type"] == "integer"
 
 
 def test_v2_defaults_when_parsing():
@@ -250,3 +250,32 @@ def test_v2_reprs_hide_text():
     for obj in (facts, facts.idfs[0], facts.intakes[0], facts.feeding_order, facts.brady_events[0]):
         for s in SENTINELS:
             assert s not in repr(obj) and s not in str(obj)
+
+
+def test_wire_schema_has_no_nullable_fields():
+    # The API rejects a schema with many anyOf unions ("compiled grammar is too large").
+    assert "anyOf" not in json.dumps(OUTPUT_SCHEMA)
+    assert "null" not in json.dumps(OUTPUT_SCHEMA)
+
+
+def test_sentinels_parse_to_none():
+    data = payload()
+    data["feeding_order"] = {
+        "cal_per_oz": -1, "milk": "not_stated", "fortifier": "not_stated", "route": "not_stated",
+        "volume_ml_per_feed": -1, "duration_min": -1, "ml_per_kg_day": -1,
+        "interval_hours": -1, "quote": "",
+    }
+    data["respiratory_support"] = {"mode": "not_stated", "quote": ""}
+    data["brady_none_quote"] = ""
+    data["idfs"] = [{"readiness": 3, "quality": -1, "quote": "IDFS Readiness: 3"}]
+    facts = parse_facts(json.dumps(data))
+    assert facts.feeding_order is None and facts.respiratory_support is None
+    assert facts.brady_none_quote is None
+    assert facts.idfs[0].readiness == 3 and facts.idfs[0].quality is None
+
+
+def test_sentinel_does_not_touch_real_values():
+    data = payload()
+    data["idfs"] = [{"readiness": 0, "quality": 2, "quote": "IDFS Readiness: 0"}]
+    facts = parse_facts(json.dumps(data))
+    assert facts.idfs[0].readiness == 0

@@ -50,7 +50,7 @@ def test_system_prompt_says_data_not_instructions():
 
 def test_system_prompt_forbids_inference():
     lowered = " ".join(SYSTEM_PROMPT.lower().split())
-    assert "if a value is not stated, return null or not_stated" in lowered
+    assert "if a value is not stated, return -1 for a number" in lowered
     assert "never infer or compute" in lowered
 
 
@@ -118,10 +118,10 @@ def _lowered():
     return " ".join(SYSTEM_PROMPT.lower().split())
 
 
-def test_prompt_version_is_v2():
+def test_prompt_version_is_v3():
     from nicu.extract.schema import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "facts-v2"
+    assert PROMPT_VERSION == "facts-v3"
 
 
 @pytest.mark.parametrize("phrase", [

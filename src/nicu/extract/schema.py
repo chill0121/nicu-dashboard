@@ -9,6 +9,10 @@ no descriptions. The pydantic models give the fields added in facts-v2 defaults
 (brady_status "not_mentioned", empty lists, None, count_stated True) so parsing stays
 lenient; the defaults are stripped from the schema sent to the model.
 
+The schema sent to the model has no nullable fields (the API rejects it as a too-large
+grammar): "not stated" is -1 for a number and "" for text, and a nullable object is an
+object with an empty quote. The models turn those sentinels back into None on parse.
+
 parse_facts is the only public parse path. Other code must not call
 NoteFacts.model_validate / model_validate_json or the SDK's messages.parse, because
 pydantic validation errors echo the input (note text). A test enforces this for the
@@ -18,7 +22,7 @@ other modules in nicu.extract.
 from typing import Literal
 
 import anthropic
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 __all__ = [
     "OUTPUT_SCHEMA",
@@ -36,7 +40,7 @@ __all__ = [
     "parse_facts",
 ]
 
-PROMPT_VERSION = "facts-v2"
+PROMPT_VERSION = "facts-v3"
 
 AuthorRole = Literal[
     "physician_neonatology",
@@ -87,6 +91,22 @@ EventCategory = Literal[
 class _Fact(BaseModel):
     # No docstrings or descriptions on schema models (see module docstring).
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sentinels_to_none(cls, data):
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        for name, field in cls.model_fields.items():
+            if name not in out or type(None) not in getattr(field.annotation, "__args__", ()):
+                continue
+            value = out[name]
+            if isinstance(value, bool):
+                continue
+            if value == "" or (isinstance(value, int | float) and value < 0) or isinstance(value, dict) and value.get("quote") == "":
+                out[name] = None
+        return out
 
     def __repr_args__(self):
         # Free text (quotes, time and date text) never appears in repr/str; lists show counts.
@@ -191,7 +211,24 @@ def _all_required(node):
     return node
 
 
-OUTPUT_SCHEMA = _all_required(anthropic.transform_schema(NoteFacts))
+def _denull(node):
+    """Drop the null branch of every nullable field (see the module docstring)."""
+    if isinstance(node, dict):
+        branch = node.get("anyOf")
+        if isinstance(branch, list) and len(branch) == 2:
+            rest = [b for b in branch if b != {"type": "null"}]
+            if len(rest) == 1:
+                del node["anyOf"]
+                node.update(rest[0])
+        for value in node.values():
+            _denull(value)
+    elif isinstance(node, list):
+        for value in node:
+            _denull(value)
+    return node
+
+
+OUTPUT_SCHEMA = _all_required(_denull(anthropic.transform_schema(NoteFacts)))
 
 
 class InvalidFacts(ValueError):
