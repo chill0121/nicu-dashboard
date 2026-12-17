@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ note.type_label }} · NICU dashboard{% endblock %}
+{% block content %}
+<p><a class="back" href="/patient/{{ key }}#note-{{ note.doc_id }}">&larr; Back to care team notes</a></p>
+<article class="panel">
+  <header>
+    <h1 class="note-title">{{ note.type_label }}</h1>
+    <p class="muted">{{ note.role_label }} &middot; {{ note.written_local }}{% if note.version_count > 1 %} &middot; updated, {{ note.version_count }} versions{% endif %}</p>
+  </header>
+  <pre class="note-text" style="white-space: pre-wrap">{{ note.text }}</pre>
+</article>
+{% endblock %}

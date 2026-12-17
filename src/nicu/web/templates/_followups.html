@@ -1,0 +1,23 @@
+<section id="followups" class="panel" aria-labelledby="h-followups">
+  <h2 id="h-followups">To follow up on</h2>
+  {% if vm.followups %}
+  <ul class="plain">
+    {% for f in vm.followups %}
+    <li class="followup{% if f.reviewed %} followup-reviewed{% endif %}" id="followup-{{ loop.index }}">
+      {% if f.reviewed %}<span class="status-text">Reviewed by {{ f.reviewed_by_text or "someone" }}</span>
+      {% else %}<span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{% endif %}
+      {{ f.label }} <span class="tag">{{ f.source_text }}</span>
+      {% if source_docs.get(f.dedupe_key) %}<a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a>{% endif %}
+      {% if is_parent and not f.reviewed %}
+      <form method="post" action="/patient/{{ key }}/followup/{{ f.dedupe_key }}/review"
+            hx-post="/patient/{{ key }}/followup/{{ f.dedupe_key }}/review" hx-target="#followups" hx-swap="outerHTML">
+        <button type="submit" class="button">Mark reviewed</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing flagged. The care team is the authority.</p>
+  {% endif %}
+</section>

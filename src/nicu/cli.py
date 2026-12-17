@@ -81,6 +81,11 @@ def _parser() -> argparse.ArgumentParser:
     trace.add_argument("--date", required=True, help="local day, YYYY-MM-DD")
     trace.add_argument("--show-dropped", action="store_true",
                        help="also print the pre-guard rows the guard dropped, with the reason")
+    serve = sub.add_parser("serve", help="run the web app on 127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument(
+        "--deployed", action="store_true", help="trust the Cloudflare Access header (no dev user)"
+    )
     synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
     syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
     syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
@@ -88,7 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     syn_load.add_argument("--seed", type=int, default=1)
     syn_load.add_argument("--days", type=int, default=19)
     for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived,
-              regd, trace):
+              regd, trace, serve):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -516,6 +521,20 @@ def _cmd_reguard(cfg: Config, args) -> int:
     return 0
 
 
+def _cmd_serve(cfg: Config, args) -> int:
+    import uvicorn
+
+    from nicu.web.app import create_app
+
+    app = create_app(
+        cfg,
+        conn_factory=lambda: connect(cfg.data_dir),
+        deployed=args.deployed,
+    )
+    uvicorn.run(app, host="127.0.0.1", port=args.port)  # never 0.0.0.0
+    return 0
+
+
 def _is_real_data_dir(path: Path) -> bool:
     """True when `path` is, or is inside, the real default data dir (symlinks resolved)."""
     real = Path(DEFAULT_DATA_DIR).expanduser().resolve()
@@ -526,7 +545,7 @@ def _is_real_data_dir(path: Path) -> bool:
 def _cmd_synthetic(args) -> int:
     """Never reads the config file, Keychain or real database."""
     from nicu.synthetic.generator import generate_stay
-    from nicu.synthetic.load import load_synthetic
+    from nicu.synthetic.load import load_synthetic, write_synthetic_config
 
     if _is_real_data_dir(args.data_dir):
         print("Refusing: --data-dir is the real data directory. Pick another directory.")
@@ -540,7 +559,8 @@ def _cmd_synthetic(args) -> int:
     stay = generate_stay(seed=args.seed, days=args.days, end_date=end)
     conn = connect(args.data_dir)
     counts = load_synthetic(conn, stay, now)
-    print("Synthetic database written (invented data only).")
+    write_synthetic_config(args.data_dir, stay)
+    print("Synthetic database and config.toml written (invented data only).")
     for name in ("notes", "measurements", "labs", "feeds", "brady_events", "visits", "note_events"):
         print(f"  {name}: {counts.get(name, 0)}")
     return 0
@@ -569,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
         "derived-report": _cmd_derived_report,
         "reguard": _cmd_reguard,
         "brady-trace": _cmd_brady_trace,
+        "serve": _cmd_serve,
     }
     return commands[args.command](cfg, args)
 

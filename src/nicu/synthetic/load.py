@@ -1,7 +1,9 @@
 """Load a synthetic stay into a database with no AI call."""
 
+import os
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
 from nicu.extract.facts import rebuild_fact_tables
 from nicu.extract.schema import PROMPT_VERSION
@@ -10,6 +12,8 @@ from nicu.store.raw import upsert_raw
 from nicu.synthetic.generator import SyntheticStay
 
 MODEL = "synthetic"
+SYNTHETIC_KEYCHAIN_SERVICE = "nicu-dashboard-synthetic"
+DEV_USER = "parent1@example.com"
 
 
 def load_synthetic(conn: sqlite3.Connection, stay: SyntheticStay, now: datetime) -> dict[str, int]:
@@ -45,3 +49,42 @@ def load_synthetic(conn: sqlite3.Connection, stay: SyntheticStay, now: datetime)
                 )
         add(rebuild_fact_tables(conn, key))
     return totals
+
+
+def write_synthetic_config(data_dir: Path, stay: SyntheticStay) -> Path:
+    """Write `data_dir/config.toml` for the synthetic stay (invented values, no secrets, 0600)."""
+    patients = "\n".join(
+        f'[[patients]]\nkey = "{p.key}"\nlabel = "{p.label}"\n'
+        f"birth_date = {p.birth_date.isoformat()}\nga_weeks = {p.ga_weeks}\nga_days = {p.ga_days}\n"
+        for p in stay.patients
+    )
+    text = f"""# Synthetic development config: invented data only.
+data_dir = "{data_dir}"
+keychain_service = "{SYNTHETIC_KEYCHAIN_SERVICE}"
+timezone = "America/Los_Angeles"
+
+[fhir]
+base_url = "https://fhir.example.test/"
+client_id = "synthetic-client"
+redirect_uri = "http://127.0.0.1:8765/callback"
+scopes = "openid"
+
+{patients}
+[web]
+dev_user = "{DEV_USER}"
+
+[web.users."{DEV_USER}"]
+name = "Parent One"
+role = "parent"
+
+[web.users."family1@example.com"]
+name = "Family One"
+role = "family"
+"""
+    path = Path(data_dir) / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+    return path

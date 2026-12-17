@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Overview · NICU dashboard{% endblock %}
+{% block content %}
+<section id="status" class="status" aria-label="Update status">
+  {% if vm.last_run_ok or not vm.last_success_text and vm.updated_at_text == "never" %}
+  <p class="status-line">Updated {{ vm.updated_at_text }}</p>
+  {% else %}
+  <p class="status-line status-failed"><span aria-hidden="true">&#9888;</span> Update failed.
+    {% if vm.last_success_text %}Last successful update: {{ vm.last_success_text }}.{% else %}No successful update yet.{% endif %}
+  </p>
+  {% endif %}
+  <p class="status-aux">Drive time and weather: not set up yet</p>
+  {% if is_parent %}
+  <form method="post" action="/refresh" hx-post="/refresh" hx-target="#status" hx-swap="outerHTML">
+    <button type="submit" class="button">Refresh</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="banner {% if vm.followup_count %}banner-alert{% endif %}" aria-label="Follow-ups">
+  {% if vm.followup_count and followup_target %}
+  <a href="/patient/{{ followup_target }}#followups">{{ vm.followup_count }} item{{ "" if vm.followup_count == 1 else "s" }} to follow up on</a>
+  {% else %}
+  <p>Nothing flagged. The care team is the authority.</p>
+  {% endif %}
+</section>
+
+<div class="cards">
+{% for card in vm.cards %}
+  {% include "_card.html" %}
+{% endfor %}
+</div>
+{% endblock %}

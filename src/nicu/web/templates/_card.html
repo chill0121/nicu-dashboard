@@ -1,0 +1,54 @@
+{% macro tag(name) -%}
+{%- if card.tags.get(name) %} <span class="tag">{{ card.tags[name] }}</span>{% endif -%}
+{%- endmacro %}
+<article class="card" aria-labelledby="h-{{ card.key }}">
+  <header class="card-head">
+    <h2 id="h-{{ card.key }}"><a href="/patient/{{ card.key }}">{{ card.label }}</a></h2>
+    <p class="muted">{{ card.age_text }}</p>
+    <p class="muted">{{ card.stay_text }}</p>
+  </header>
+
+  <div class="weight">
+    <p class="weight-value">{{ card.weight_text }}{{ tag("weight_text") }}</p>
+    <p class="muted">{{ card.weight_change_text }}{{ tag("weight_change_text") }}</p>
+    {% if card.trend %}<div class="spark">{{ sparkline(card.trend)|safe }}</div>{% endif %}
+    <p>{{ card.length_head_text }}{{ tag("length_head_text") }}</p>
+  </div>
+
+  <dl class="facts">
+    <dt>Feeding</dt>
+    <dd>{{ card.feeding_text }}{{ tag("feeding_text") }}</dd>
+
+    <dt>Bradycardia tracker</dt>
+    <dd>{{ card.brady_text }} <span class="tag">{{ brady_source }}</span>
+      <div class="strip">{{ bar_strip(card.brady_strip)|safe }}</div>
+    </dd>
+
+    <dt>Respiratory support</dt>
+    <dd>{{ card.resp_text }}{{ tag("resp_text") }}</dd>
+
+    <dt>Who visited</dt>
+    <dd>{% if card.visits %}
+      <ul class="plain">{% for who, when in card.visits %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+      {% else %}not stated{% endif %}</dd>
+
+    <dt>New results</dt>
+    <dd>{{ card.new_results_text }}</dd>
+
+    <dt>Latest notable event</dt>
+    <dd>{{ card.notable_text }}{{ tag("notable_text") }}</dd>
+  </dl>
+
+  <section class="followups" aria-label="Open follow-ups for {{ card.label }}">
+    <h3>To follow up on</h3>
+    {% if card.followups %}
+    <ul class="plain">
+      {% for f in card.followups %}
+      <li class="followup"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing flagged. The care team is the authority.</p>
+    {% endif %}
+  </section>
+</article>

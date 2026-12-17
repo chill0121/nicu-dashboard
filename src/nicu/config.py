@@ -3,9 +3,10 @@
 import math
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/nicu-dashboard"
@@ -47,6 +48,22 @@ class AiConfig:
     max_workers: int = 4
 
 
+ROLES = ("parent", "family")
+
+
+@dataclass(frozen=True)
+class UserConfig:
+    name: str
+    role: Literal["parent", "family"]
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    users: dict[str, UserConfig] = field(default_factory=dict)  # lowercase email -> user
+    dev_user: str | None = None
+    refresh_cooldown_s: int = 300
+
+
 @dataclass(frozen=True)
 class Config:
     fhir: FhirConfig
@@ -55,6 +72,7 @@ class Config:
     keychain_service: str
     timezone: str = DEFAULT_TIMEZONE
     ai: AiConfig = AiConfig()
+    web: WebConfig = WebConfig()
 
 
 def _get(table: dict, name: str, typ: type, where: str):
@@ -107,6 +125,43 @@ def _parse_ai(raw: dict) -> AiConfig:
         max_notes_per_run=ints["max_notes_per_run"],
         max_usd_per_run=float(usd),
         max_workers=ints["max_workers"],
+    )
+
+
+def _parse_web(raw: dict) -> WebConfig:
+    table = raw.get("web", {})
+    if not isinstance(table, dict):
+        raise ConfigError("config section web must be a table")
+    users_raw = table.get("users", {})
+    if not isinstance(users_raw, dict):
+        raise ConfigError("config section web.users must be a table")
+    users: dict[str, UserConfig] = {}
+    for i, (email, u) in enumerate(users_raw.items()):
+        where = f"web.users[{i}]"  # index, not the email: errors never carry values
+        if not isinstance(u, dict):
+            raise ConfigError(f"config key {where} must be a table")
+        name = _get(u, "name", str, where)
+        if not name.strip():
+            raise ConfigError(f"config key {where}.name must not be empty")
+        role = _get(u, "role", str, where)
+        if role not in ROLES:
+            raise ConfigError(f"config key {where}.role must be one of: " + ", ".join(ROLES))
+        key = email.strip().lower()
+        if key in users:
+            raise ConfigError("duplicate web.users emails")
+        users[key] = UserConfig(name=name, role=role)
+    dev = _get(table, "dev_user", str, "web") if "dev_user" in table else None
+    cooldown = (
+        _get(table, "refresh_cooldown_s", int, "web")
+        if "refresh_cooldown_s" in table
+        else WebConfig().refresh_cooldown_s
+    )
+    if cooldown < 0:
+        raise ConfigError("config key web.refresh_cooldown_s must not be negative")
+    return WebConfig(
+        users=users,
+        dev_user=dev.strip().lower() if dev is not None else None,
+        refresh_cooldown_s=cooldown,
     )
 
 
@@ -185,4 +240,5 @@ def load_config(path: Path | None = None) -> Config:
         keychain_service=raw.get("keychain_service", DEFAULT_KEYCHAIN_SERVICE),
         timezone=_parse_timezone(raw),
         ai=_parse_ai(raw),
+        web=_parse_web(raw),
     )

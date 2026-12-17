@@ -442,3 +442,40 @@ The remaining work is three plans, in this order:
 | Notes AI default model Sonnet 5.5 at low effort; about $0.009 per note | Parents |
 | Dietitian check: dietitian notes exist (typed "CarePlan Notes") | Measured |
 | Plan split into data pipeline, web app, running it | Builder's call |
+
+## 11. Revisions before the web app (2026-12-16)
+
+Where this section differs from §2, §6 or §10, **this section wins**. Evidence: `docs/decisions/2026-12-16-pipeline-real-data-check.md`.
+
+### 11.1 Two roles, one view
+Only close family and the parents will have access. **Everyone** who passes Cloudflare Access sees every page (overview, detail, notes, labs, follow-ups, summaries). **Only parents** may press Refresh, press "Regenerate now" on a summary (both cost money and load the hospital account), and mark a follow-up reviewed (the review records the display name). Family sees those buttons absent, not disabled. The config maps each email to a display name and a role (`parent` or `family`). An email that is not in the config gets "not allowed" even if Access let it through. The role is enforced on the server for every POST, not only in the page. Supersedes §6.9 and §10.6 (family no longer limited to the overview) and keeps §2's rule that only parents mark reviewed.
+
+### 11.2 Daily AI summary (detail page)
+**Purpose:** one long-view summary per child: the whole stay so far, with progress, concerns and goals. It sits at the top of the detail page, above "To follow up on".
+
+**Input (decision: not "all notes"):**
+- Sending every note daily was weighed and rejected. The notes are heavily copied forward, so most tokens repeat. The cost grows without bound (about 6 to 7 notes per child per day) and will exceed a practical context in about a month or two. Long inputs also make details in the middle easier to miss.
+- Instead the model gets, per child:
+  1. **The verified timeline from the database, for the whole stay:** weights and measurements by day, feeding orders and intake and IDFS by day, bradycardia day flags, respiratory support changes, notable events (with quotes), labs. It is compact, already quote-checked, and grows slowly.
+  2. **Full text of the last 3 days of notes** from every discipline, with the newest physician note first.
+  3. **The first physician note** (background: gestational age, diagnoses at admission) and the **latest dietitian note**.
+- Estimated size is 25,000 to 60,000 input tokens per child, roughly 10 to 25 cents per child per day at the measured Sonnet 5.5 rate. Summaries do not read earlier summaries (that compounds errors).
+
+**Timing:** physician progress notes are written late morning to mid-afternoon Pacific, and the release lag is 1 to 6 hours. A 7:30 AM PT run therefore always has yesterday's physician note, plus the overnight and evening nursing notes. The page says "through <time of the newest note>" so nobody mistakes it for today's note. A "Regenerate now" button (cooldown, cost-capped) is for the afternoon. The schedule itself belongs to Plan 4.
+
+**Output (structured, no free-form essay):** sections `progress`, `concerns`, `goals` (what the team is working toward), `questions_for_team` (suggestions only). Each item is a short sentence plus **source references** (a note id or a timeline key). A guard drops an item if a reference does not exist, or a number in the sentence does not appear in the cited source. The page tags it "AI summary, checked against the notes" and always shows "Not medical advice. Ask the care team." Items link to their source on the same page.
+
+**Storage:** a local table keyed by patient and local date; regenerating replaces the day's row and keeps the previous one for one day.
+**Cost control:** one call per child per day, a hard cap per run, and the call is skipped when no new note arrived since the last summary.
+
+### 11.3 Plan split (amends §10.7)
+- **Plan 3 (web app):** the app skeleton and one-role access, the view layer over the derived data, the overview and detail pages, Refresh, the daily summary (input builder, guard, storage, `nicu summarize`, display), design review and parent review #1.
+- **Plan 4:** launchd (sync, pipeline at the usual cadence, summarize at 7:30 AM PT), catch-up, drive time, weather, Cloudflare domain, tunnel and Access, parent review #2 on real data.
+
+### 11.4 Decisions
+| Decision | By |
+|---|---|
+| Family sees everything; only parents Refresh, Regenerate and mark reviewed | Parents |
+| Daily AI summary of the whole stay on the detail page | Parents |
+| Summary input is the verified timeline plus recent notes, not all notes | Builder's recommendation (open to change) |
+| Summary runs 7:30 AM PT, with a regenerate button | Builder's recommendation (open to change) |
