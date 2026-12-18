@@ -12,14 +12,14 @@
 {%- else %}<span class="nowrap">{{ text }}{{ tag(name) }}</span>{% endif -%}
 {%- endmacro %}
 {#- One compact row: label and a one-line preview; the full text opens one tap deeper. -#}
-{% macro row_open(label, preview, subj="") -%}
-<details class="row {{ subj }}"><summary><span class="row-label">{{ label }}</span><span class="row-preview">{{ preview }}</span></summary><div class="row-body">
+{% macro row_open(label, preview, subj="", from_notes=false) -%}
+<details class="row {{ subj }}"><summary><span class="row-text"><span class="row-label">{{ label }}{% if from_notes %} <span class="tag">from notes</span>{% endif %}</span><span class="row-preview">{{ preview }}</span></span></summary><div class="row-body">
 {%- endmacro %}
 {% macro row_close() %}</div></details>{% endmacro %}
 
 <section class="card twin-{{ twin_slot(card.key) }}" aria-labelledby="d-{{ card.key }}">
   <header class="card-head">
-    <h2 id="d-{{ card.key }}">{{ card.label }} <span class="card-head-sub">details</span></h2>
+    <h2 id="d-{{ card.key }}"><span class="bead" aria-hidden="true"></span>{{ card.label }} <span class="card-head-sub">details</span></h2>
   </header>
 
   <div class="rows">
@@ -63,7 +63,7 @@
 
     {{ row_open("Who visited", (card.visits|length ~ " recent") if card.visits else "not stated") }}
     {% if card.visits %}
-      <ul class="plain visits">{% for who, when in card.visits %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+      <ul class="plain visits">{% for who, when in card.visits %}<li><span class="visit-role">{{ who }}</span> <span class="visit-when muted">{{ when }}</span></li>{% endfor %}</ul>
     {% else %}<p>not stated</p>{% endif %}
     {{ row_close() }}
 
@@ -72,7 +72,7 @@
     {{ row_close() }}
 
     {% if not card.nothing_stated %}
-    {{ row_open("Latest notable event", card.notable_text) }}
+    {{ row_open("Latest notable event", card.notable_text, "", true) }}
     <p>{{ val(card.notable_text, "notable_text") }}</p>
     {{ row_close() }}
     {% endif %}

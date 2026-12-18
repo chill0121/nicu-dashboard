@@ -64,13 +64,13 @@ def test_nav_on_every_page_with_current_marked(db_full, who):  # noqa: F811
             assert current == [] and html.count('aria-current="page"') == 0
             assert html.count('aria-current="true"') == 1
             assert re.search(r'<a class="nav-item twin-1 is-current"[^>]*aria-current="true"', html)
-            assert '<span class="note-badge">Note</span>' in html
+            assert '<span class="tag">Note</span>' in html
 
 
 def test_skip_link_still_first_and_nav_before_main(db_full):  # noqa: F811
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/patient/twin_a", headers=PARENT).text
-    assert html.index('class="skip-link"') < html.index('aria-label="Pages"') < html.index('id="main"')
+    assert html.index('class="skip-link"') < html.index('id="main"') < html.index('aria-label="Pages"')  # r5: nav after main
 
 
 def test_nav_twins_and_slots_come_from_config(db_full):  # noqa: F811
@@ -99,7 +99,7 @@ def test_twin_identity_classes_on_cards_and_header(db_full):  # noqa: F811
     ov = c.get("/", headers=PARENT).text
     assert 'class="card twin-1"' in ov and 'class="card twin-2"' in ov
     assert 'class="tile twin-1"' in ov and 'class="tile twin-2"' in ov
-    assert 'class="panel panel-twin twin-2"' in c.get("/patient/twin_b", headers=PARENT).text
+    assert 'class="mast twin-2"' in c.get("/patient/twin_b", headers=PARENT).text
 
 
 def test_section_strip_chips_carry_subject_classes(db_full):  # noqa: F811
@@ -167,7 +167,8 @@ def test_required_brand_colours_present_in_dark_theme():
 def test_theme_needs_no_script_and_status_text_is_not_red_only():
     assert "prefers-color-scheme: dark" in CSS
     base = (WEB / "templates/base.html").read_text()
-    assert base.count("<script") == 1  # htmx only; no theme switcher
+    # htmx and early.js (round 7: skips the line draw after a reload); both external, no theme switcher
+    assert base.count("<script") == 2 and base.count("<script>") == 0
     assert "min-height: 44px" in CSS
 
 

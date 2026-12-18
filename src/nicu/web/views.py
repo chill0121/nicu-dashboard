@@ -136,6 +136,9 @@ class TwinCardVM:
     brady_value: str = ""  # "2 events", "None reported", "Not in notes today", ...
     brady_sub: str = ""  # "last 24 h: ..." or ""
     brady_partial: bool = False  # a none that covers part of the day only: show the qualifier
+    # Design round 6, additive: the day counter ("Day 19") and corrected age spelled out.
+    day_text: str = ""
+    corrected_text: str = ""
 
 
 RUN_NONE, RUN_OK, RUN_FAILED = "none", "ok", "failed"
@@ -165,6 +168,17 @@ class StatusVM:
 
 
 @dataclass(frozen=True)
+class PairSeries:
+    """One twin's weights for the paired chart: (day of life, grams), oldest first."""
+
+    key: str
+    label: str
+    slot: int  # 1-based position in the config: picks the identity colour and marker shape
+    points: list[tuple[int, float]]
+    dates: list[date]
+
+
+@dataclass(frozen=True)
 class OverviewVM:
     updated_at_text: str
     last_run_ok: bool
@@ -172,6 +186,7 @@ class OverviewVM:
     followup_count: int
     cards: list[TwinCardVM]
     run_state: str = RUN_NONE
+    pair: list[PairSeries] = field(default_factory=list)  # design round 6: weight, both twins
 
 
 @dataclass(frozen=True)
@@ -180,6 +195,8 @@ class HeaderVM:
     label: str
     age_text: str
     stay_text: str
+    day_text: str = ""  # "Day 19": the masthead numeral
+    corrected_text: str = ""  # "corrected age 32 weeks 2 days"
 
 
 @dataclass(frozen=True)
@@ -392,6 +409,19 @@ def _age_texts(
     if info.stay_days is None:
         return age, NOT_STATED
     return age, f"{info.stay_days} day{'' if info.stay_days == 1 else 's'} in NICU"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _day_corrected(p: PatientConfig, today: date) -> tuple[str, str]:
+    """("Day 19", "corrected age 32 weeks 2 days"): days lived and corrected age, nothing ahead."""
+    info = age_info(p, None, today)
+    return (
+        f"Day {info.day_of_life}",
+        f"corrected age {_plural(info.corrected_weeks, 'week')} {_plural(info.corrected_days, 'day')}",
+    )
 
 
 def _weight_texts(g) -> tuple[str, str, list[float]]:
@@ -747,9 +777,12 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         or visits
         or brady_has_data
     )
+    day_text, corrected_text = _day_corrected(p, today)
     return TwinCardVM(
         key=p.key,
         label=p.label,
+        day_text=day_text,
+        corrected_text=corrected_text,
         age_text=age_text,
         stay_text=stay_text,
         weight_text=weight_text,
@@ -790,6 +823,20 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
     now = aware_utc(now, NAIVE_NOW)
     updated, ok, success, state = _run_status(conn, cfg.timezone, now)
     cards = [_card(conn, p, cfg.timezone, now) for p in cfg.patients]
+    today = local_today(now, cfg.timezone)
+    pair = []
+    for slot, p in enumerate(cfg.patients, start=1):
+        pts = [
+            (local_day(x.at, cfg.timezone), x.value)
+            for x in daily_points(conn, p.key, "weight_g", cfg.timezone, today)
+        ]
+        pts = [(d, v) for d, v in pts if d >= p.birth_date]
+        pair.append(
+            PairSeries(
+                p.key, p.label, slot, [((d - p.birth_date).days, v) for d, v in pts],
+                [d for d, _ in pts],
+            )
+        )
     return OverviewVM(
         updated_at_text=updated,
         last_run_ok=ok,
@@ -797,6 +844,7 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
         followup_count=sum(len(c.followups) for c in cards),
         cards=cards,
         run_state=state,
+        pair=pair,
     )
 
 
@@ -1005,7 +1053,7 @@ def build_detail(
     notes = _notes(conn, key, tz, now)
     fvms = [_followup_vm(i, tz, now) for i in items]
     return DetailVM(
-        header=HeaderVM(key, p.label, age_text, stay_text),
+        header=HeaderVM(key, p.label, age_text, stay_text, *_day_corrected(p, today)),
         has_data=card.has_data,
         followups=fvms,
         unreviewed_followups=sum(1 for f in fvms if not f.reviewed),

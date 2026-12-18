@@ -193,4 +193,4 @@ def test_twin_pills_have_aria_label_and_ellipsis_with_a_long_label(db_full):
     n = nav(c.get("/patient/twin_a", headers=PARENT).text)
     assert f'title="{long}" aria-label="{long} (current)"' in n
     assert 'aria-label="Twin B"' in n
-    assert re.search(r"\.nav-label \{[^}]*max-width: 100%[^}]*text-overflow: ellipsis", CSS)
+    assert re.search(r"\.nav-label \{[^}]*max-width: 100%[^}]*-webkit-line-clamp: 2", CSS)

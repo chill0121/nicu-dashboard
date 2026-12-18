@@ -54,20 +54,23 @@ def _points(xs: list[float], ys: list[float]) -> str:
 
 
 def _axes(x0: float, x1: float, y0: float, y1: float, xticks: list[float], yticks: list[float],
-          tick: float) -> str:
-    """Visible axis lines (y at x0, x at y1) with tick marks, drawn in the neutral axis token."""
-    parts = [
-        f'<line class="axis-line" x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0:.1f}" y2="{y1:.1f}"/>',
-        f'<line class="axis-line" x1="{x0:.1f}" y1="{y1:.1f}" x2="{x1:.1f}" y2="{y1:.1f}"/>',
-    ]
+          tick: float, *, x_axis: bool = True) -> str:
+    """Visible axis lines (y at x0, x at y1) with tick marks, drawn in the neutral axis token.
+
+    `x_axis=False` leaves out the x axis and its ticks (a tiny trend line has no room for labels).
+    """
+    parts = [f'<line class="axis-line" x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0:.1f}" y2="{y1:.1f}"/>']
+    if x_axis:
+        parts.append(f'<line class="axis-line" x1="{x0:.1f}" y1="{y1:.1f}" x2="{x1:.1f}" y2="{y1:.1f}"/>')
     parts += [
         f'<line class="axis-line" x1="{x0 - tick:.1f}" y1="{y:.1f}" x2="{x0:.1f}" y2="{y:.1f}"/>'
         for y in yticks
     ]
-    parts += [
-        f'<line class="axis-line" x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y1 + tick:.1f}"/>'
-        for x in xticks
-    ]
+    if x_axis:
+        parts += [
+            f'<line class="axis-line" x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y1 + tick:.1f}"/>'
+            for x in xticks
+        ]
     return "".join(parts)
 
 
@@ -83,7 +86,8 @@ def sparkline(values: list[float], *, width: int = 120, height: int = 28) -> str
         f"{len(vals)} value{'s' if len(vals) != 1 else ''}"
     )
     body = (
-        _axes(ax_x, width - _PAD, _PAD, ax_y, [xs[0], xs[-1]], sorted({min(ys), max(ys)}), 3)
+        _axes(ax_x, width - _PAD, _PAD, ax_y, [xs[0], xs[-1]], sorted({min(ys), max(ys)}), 3,
+               x_axis=False)
         + f'<polyline points="{_points(xs, ys)}" fill="none" stroke="currentColor" '
         'stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
         f'<circle cx="{xs[-1]:.1f}" cy="{ys[-1]:.1f}" r="2" fill="currentColor"/>'
@@ -119,8 +123,8 @@ def line_chart(
         for x, y, (d, v) in zip(xs, ys, pts, strict=True)
     )
     line = (
-        f'<polyline points="{_points(xs, ys)}" fill="none" stroke="currentColor" '
-        'stroke-width="2" stroke-linejoin="round"/>'
+        f'<polyline class="draw-line" pathLength="1" points="{_points(xs, ys)}" fill="none" '
+        'stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'
         if len(pts) > 1
         else ""
     )
@@ -156,8 +160,8 @@ def idfs_strip(
     step, r_old, r_new = 48, 10, 12
     n = max(len(values), 1)
     times = times or [""] * len(values)
-    width, height = n * step, 84
-    cy = 34
+    width, height = n * step, 90
+    cy, y_time, y_rule, y_day = 34, 66, 72, 87
     parts: list[str] = []
     said: list[str] = []
     for i, (v, day, clock) in enumerate(zip(values, days, times, strict=True)):
@@ -184,10 +188,8 @@ def idfs_strip(
             f"<g>{tip}{dot}"
             f'<text class="{txt_cls}" x="{cx:.1f}" y="{cy + 5}" text-anchor="middle" font-size="14" '
             f'font-weight="700">{escape(str(v) if stated else "?")}</text>'
-            f'<text class="axis" x="{cx:.1f}" y="{height - 19}" text-anchor="middle" font-size="13" '
-            f'fill="currentColor">{escape(day)}</text>'
             + (
-                f'<text class="axis" x="{cx:.1f}" y="{height - 4}" text-anchor="middle" font-size="13" '
+                f'<text class="axis" x="{cx:.1f}" y="{y_time}" text-anchor="middle" font-size="13" '
                 f'fill="currentColor">{escape(clock)}</text>'
                 if clock else ""
             )
@@ -198,6 +200,19 @@ def idfs_strip(
             )
             + "</g>"
         )
+    # One date label per run of dots from the same day, centred under the run with a thin rule.
+    i = 0
+    while i < len(days):
+        j = i
+        while j + 1 < len(days) and days[j + 1] == days[i]:
+            j += 1
+        x_a, x_b = step * i + 8, step * (j + 1) - 8
+        parts.append(
+            f'<line class="axis-line idfs-day-rule" x1="{x_a:.1f}" y1="{y_rule}" x2="{x_b:.1f}" y2="{y_rule}"/>'
+            f'<text class="axis idfs-day" x="{(x_a + x_b) / 2:.1f}" y="{y_day}" text-anchor="middle" '
+            f'font-size="13" fill="currentColor">{escape(days[i])}</text>'
+        )
+        i = j + 1
     label = f"{name}, oldest to latest: " + "; ".join(said)
     return _svg(width, height, label, "".join(parts))
 
@@ -289,3 +304,225 @@ def day_marks(days: list[tuple[str, int | None, str, str]]) -> str:
         notes.append(title)
     label = "Daily events: " + "; ".join(notes) if notes else "No data"
     return _svg(width, height, label, "".join(parts))
+
+
+# --- Design round 6: both twins on one pair of axes -------------------------------------------
+
+_PAIR_W, _PAIR_H = 350, 250
+_NICE_STEPS = (10, 20, 50, 100, 200, 500, 1000, 2000, 5000)
+
+
+def _nice_axis(lo: float, hi: float) -> tuple[float, float, float]:
+    """(axis low, axis high, step): round numbers around the data, at most five ticks."""
+    span = hi - lo
+    step = next((s for s in _NICE_STEPS if span / s <= 4), _NICE_STEPS[-1])
+    a_lo = math.floor(lo / step) * step
+    a_hi = math.ceil(hi / step) * step
+    if a_hi == a_lo:
+        a_hi = a_lo + step
+    return a_lo, a_hi, step
+
+
+_END_CHARS, _END_LINES, _END_LH = 11, 3, 16  # end-label line width (characters), max lines, line height
+
+
+def _wrap(text: str, n: int = _END_CHARS) -> list[str]:
+    """Word-wrap to lines of at most n characters; a word longer than n is broken."""
+    lines: list[str] = []
+    cur = ""
+    for word in text.split():
+        while len(word) > n:
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(word[:n])
+            word = word[n:]
+        if not cur:
+            cur = word
+        elif len(cur) + 1 + len(word) <= n:
+            cur += " " + word
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def _end_lines(label: str, others: list[str]) -> list[str]:
+    """The full label wrapped over up to three lines. Only when it does not fit, the words every
+    label shares at the start are dropped first, so what is left is what tells the twins apart;
+    a last resort is an ellipsis on the third line. The full label is always in the title,
+    the aria-label and the table."""
+    lines = _wrap(label)
+    if len(lines) <= 2:
+        return lines
+    words = [label.split()] + [o.split() for o in others]
+    k = 0
+    while all(len(w) > k + 1 for w in words) and len({w[k] for w in words}) == 1:
+        k += 1
+    if k:
+        lines = _wrap(" ".join(label.split()[k:]))
+    if len(lines) > _END_LINES:
+        lines = lines[:_END_LINES]
+        lines[-1] = lines[-1][: _END_CHARS - 1] + "\u2026"
+    return lines
+
+
+_PAIR_DASH = {1: "", 2: "8 5", 3: "2 5", 0: "11 4 2 4"}  # per twin position: line pattern as a non-colour cue
+
+
+def _marker(slot: int, x: float, y: float, tip: str) -> str:
+    """A distinct shape per twin position, so the lines differ without colour: circle, square,
+    triangle, diamond."""
+    shape = (slot - 1) % 4
+    t = f"<title>{tip}</title>"
+    if shape == 0:
+        return f'<circle class="pair-mark" cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="currentColor">{t}</circle>'
+    if shape == 1:
+        return (
+            f'<rect class="pair-mark" x="{x - 4:.1f}" y="{y - 4:.1f}" width="8" height="8" '
+            f'fill="currentColor">{t}</rect>'
+        )
+    if shape == 2:
+        pts = f"{x:.1f},{y - 5.5:.1f} {x + 5.2:.1f},{y + 4:.1f} {x - 5.2:.1f},{y + 4:.1f}"
+        return f'<polygon class="pair-mark" points="{pts}" fill="currentColor">{t}</polygon>'
+    pts = f"{x:.1f},{y - 6:.1f} {x + 5:.1f},{y:.1f} {x:.1f},{y + 6:.1f} {x - 5:.1f},{y:.1f}"
+    return f'<polygon class="pair-mark" points="{pts}" fill="currentColor">{t}</polygon>'
+
+
+def paired_scale_start(series) -> float:
+    """The lowest value on the shared y axis (the 'Scale starts at ... not 0' line)."""
+    vals = [v for s in series for _, v in s.points if math.isfinite(v)]
+    return _nice_axis(min(vals), max(vals))[0] if vals else 0.0
+
+
+def paired_rows(series) -> list[tuple[int, list[float | None]]]:
+    """The chart as a table: one row per day of life, one value (or None) per twin."""
+    days = sorted({d for s in series for d, _ in s.points})
+    lookup = [dict(s.points) for s in series]
+    return [(d, [m.get(d) for m in lookup]) for d in days]
+
+
+def paired_line_chart(series, *, unit: str = "g") -> str:
+    """Weight for every twin on shared axes (x: days since birth, y: one shared scale).
+
+    `series` items have .label, .slot (1-based; picks colour class and marker shape), .points
+    [(day of life, value)] and .dates. Direct labels sit at the line ends (no legend); the colour
+    comes from the twin-N class through CSS, the shape from the slot. No fill, no bands, no target.
+    """
+    live = [s for s in series if any(math.isfinite(v) for _, v in s.points)]
+    w, h = _PAIR_W, _PAIR_H
+    if not live:
+        body = (
+            f'<text class="axis" x="{w / 2:.1f}" y="{h / 2:.1f}" text-anchor="middle" '
+            'font-size="14" fill="currentColor">No data</text>'
+        )
+        return _svg(w, h, "No data", body)
+    left, right, top, bottom = 52, 104, 12, 46
+    x0, x1, axis_y = left, w - right, h - bottom
+    all_v = [v for s in live for _, v in s.points if math.isfinite(v)]
+    a_lo, a_hi, step = _nice_axis(min(all_v), max(all_v))
+    max_day = max(d for s in live for d, _ in s.points)
+    max_day = max(max_day, 1)
+    px0, px1 = x0 + 10, x1 - 6
+
+    def X(day: float) -> float:
+        return px0 + day / max_day * (px1 - px0)
+
+    def Y(v: float) -> float:
+        return axis_y - 8 - (v - a_lo) / (a_hi - a_lo) * (axis_y - 8 - (top + 8))
+
+    yticks, v = [], a_lo
+    while v <= a_hi + 1e-9:
+        yticks.append(v)
+        v += step
+    day_step = next((d for d in (7, 14, 28, 56) if max_day / d <= 5), 56)
+    xticks = list(range(0, max_day + 1, day_step))
+    if max_day - xticks[-1] >= 3 and X(max_day) - X(xticks[-1]) >= 30:
+        xticks.append(max_day)
+    parts = [
+        _axes(x0, x1, top, axis_y, [X(d) for d in xticks], [Y(t) for t in yticks], 5),
+    ]
+    for t in yticks:
+        parts.append(
+            f'<text class="axis" x="{x0 - 9}" y="{Y(t) + 5:.1f}" text-anchor="end" font-size="14" '
+            f'fill="currentColor">{escape(fmt_num(t))}</text>'
+        )
+    for d in xticks:
+        parts.append(
+            f'<text class="axis" x="{X(d):.1f}" y="{axis_y + 21}" text-anchor="middle" font-size="14" '
+            f'fill="currentColor">{d}</text>'
+        )
+    parts.append(
+        f'<text class="axis" x="{(x0 + x1) / 2:.1f}" y="{h - 5}" text-anchor="middle" font-size="14" '
+        'fill="currentColor">Days since birth</text>'
+    )
+    u = escape(unit)
+    ends: list[list] = []  # [y, label, value text, x, slot]
+    said: list[str] = []
+    for s in live:
+        pts = sorted((d, float(v)) for d, v in s.points if math.isfinite(v))
+        xs = [X(d) for d, _ in pts]
+        ys = [Y(v) for _, v in pts]
+        slot = max(int(s.slot), 1)
+        shown = [
+            i for i, (d, _) in enumerate(pts) if i in (0, len(pts) - 1) or d % 7 == 0
+        ]
+        marks = "".join(
+            _marker(
+                slot, xs[i], ys[i],
+                f"{escape(s.label)}, day {pts[i][0]}: {escape(fmt_num(pts[i][1]))} {u}",
+            )
+            for i in shown
+        )
+        dash = _PAIR_DASH[slot % 4]
+        line = (
+            f'<g class="pair-reveal"><polyline class="pair-line" points="{_points(xs, ys)}" fill="none" '
+            'stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"'
+            + (f' stroke-dasharray="{dash}"' if dash else "")
+            + "/></g>"
+            if len(pts) > 1
+            else ""
+        )
+        parts.append(f'<g class="twin-{slot} pair-series">{line}{marks}</g>')
+        ends.append([ys[-1], s.label, f"{fmt_num(pts[-1][1])} {unit}", xs[-1], slot])
+        said.append(
+            f"{s.label}: first {fmt_num(pts[0][1])} {unit} on day {pts[0][0]}, "
+            f"latest {fmt_num(pts[-1][1])} {unit} on day {pts[-1][0]}"
+        )
+    # Direct labels at the line ends (full label, wrapped), pushed apart by their own height so
+    # two close ends never overlap.
+    ends.sort(key=lambda e: e[0])
+    blocks = [_end_lines(e[1], [o[1] for o in ends if o is not e]) for e in ends]
+    for i in range(1, len(ends)):
+        need = _END_LH * (len(blocks[i - 1]) + 1) + 4
+        ends[i][0] = max(ends[i][0], ends[i - 1][0] + need)
+    over = ends[-1][0] - 2 + _END_LH * len(blocks[-1]) - (axis_y - 4)
+    if over > 0:
+        for e in ends:
+            e[0] -= over
+    for (y, full, val, x, slot), lines in zip(ends, blocks, strict=True):
+        lx = min(x + 12, w - 98)
+        if len(lines) == 1:
+            name = (
+                f'<text class="pair-label" x="{lx:.1f}" y="{y - 2:.1f}" font-size="14" font-weight="700">'
+                f"{escape(lines[0])}</text>"
+            )
+        else:
+            spans = "".join(
+                f'<tspan x="{lx:.1f}" dy="{0 if i == 0 else _END_LH}">{escape(t)}</tspan>'
+                for i, t in enumerate(lines)
+            )
+            name = (
+                f'<text class="pair-label" x="{lx:.1f}" y="{y - 2:.1f}" font-size="14" font-weight="700">'
+                f"{spans}</text>"
+            )
+        vy = y - 2 + _END_LH * len(lines)
+        parts.append(
+            f'<g class="twin-{slot} pair-end"><title>{escape(full)}, latest {escape(val)}</title>{name}'
+            f'<text class="pair-value" x="{lx:.1f}" y="{vy:.1f}" font-size="14">{escape(val)}</text>'
+            "</g>"
+        )
+    label = f"Line chart, weight in {unit} by day since birth, both on one scale. " + ". ".join(said)
+    return _svg(w, h, label, "".join(parts))

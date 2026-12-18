@@ -2,9 +2,9 @@
 {% block title %}{{ patient_label }}: {{ note.type_label }} · NICU dashboard{% endblock %}
 {% block content %}
 <p><a class="back" href="/patient/{{ key }}#note-{{ note.doc_id }}">&larr; Back to care team notes</a></p>
-<article class="panel panel-note twin-{{ twin_slot(key) }}">
+<article class="note-page twin-{{ twin_slot(key) }}">
   <header>
-    <p class="note-kicker"><span class="note-badge">Note</span> <span class="muted">{{ patient_label }}</span></p>
+    <p class="note-kicker"><span class="tag">Note</span> <span class="bead" aria-hidden="true"></span><span class="muted">{{ patient_label }}</span></p>
     <h1 class="note-title">{{ note.type_label }}</h1>
     <p class="muted">{{ note.role_label }} &middot; {{ note.written_local }}{% if note.version_count > 1 %} &middot; updated, {{ note.version_count }} versions{% endif %}</p>
   </header>

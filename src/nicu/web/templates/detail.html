@@ -13,10 +13,11 @@
       <p class="note-link"><a href="/patient/{{ key }}/note/{{ n.doc_id }}">Read full note</a></p>
     </li>
 {% endmacro %}
-<section id="header" class="panel panel-twin twin-{{ twin_slot(key) }}" aria-label="Header">
-  <h1>{{ vm.header.label }}</h1>
-  {% set day = vm.header.age_text.split(",")[0] %}
-  <p class="muted">{{ vm.header.age_text }}{% if vm.header.stay_text != "not stated" and "Day " ~ vm.header.stay_text.split(" ")[0] != day %} &middot; {{ vm.header.stay_text }}{% endif %}</p>
+<section id="header" class="mast twin-{{ twin_slot(key) }}" aria-label="Header">
+  <h1 class="mast-name"><span class="bead" aria-hidden="true"></span>{{ vm.header.label }}</h1>
+  {% set day = vm.header.day_text %}
+  <p class="mast-day">{{ day }}</p>
+  <p class="mast-corr">{{ vm.header.corrected_text }}{% if vm.header.stay_text != "not stated" and "Day " ~ vm.header.stay_text.split(" ")[0] != day %} &middot; {{ vm.header.stay_text }}{% endif %}</p>
 </section>
 
 <div class="sections">

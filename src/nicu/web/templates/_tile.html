@@ -1,8 +1,9 @@
 {% import "_macros.html" as m with context %}
 <article class="tile twin-{{ twin_slot(card.key) }}" aria-labelledby="h-{{ card.key }}">
   <header class="tile-head">
-    <h2 id="h-{{ card.key }}"><a href="/patient/{{ card.key }}">{{ card.label }}<span class="tile-go" aria-hidden="true">&rsaquo;</span></a></h2>
-    <p class="muted">{{ card.age_text }}</p>
+    <h2 id="h-{{ card.key }}"><a href="/patient/{{ card.key }}"><span class="bead" aria-hidden="true"></span>{{ card.label }}<span class="tile-go" aria-hidden="true">&rsaquo;</span></a></h2>
+    <p class="tile-day">{{ card.day_text }}</p>
+    <p class="muted tile-corr">{{ card.corrected_text }}</p>
   </header>
   {% if card.nothing_stated and not card.followups and not card.brady_has_data %}
   <p class="tile-empty muted">Nothing stated in the notes yet</p>

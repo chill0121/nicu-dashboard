@@ -23,6 +23,27 @@
   {% endif %}
 </section>
 
+{% if vm.pair|selectattr("points")|list %}
+<section class="section pair" aria-labelledby="h-pair">
+  <h2 id="h-pair">Weight, both twins</h2>
+  <figure class="chart chart-pair">
+    <figcaption class="muted">Weight in grams by day since birth. Each twin is drawn on the same scale.</figcaption>
+    {{ paired_line_chart(vm.pair)|safe }}
+    <p class="muted">Scale starts at {{ fmt_num(paired_scale_start(vm.pair)) }} g, not 0</p>
+    <details class="explain">
+      <summary>Show the weights as a table</summary>
+      <table class="pair-table">
+        <caption class="sr-only">Weight in grams by day since birth</caption>
+        <thead><tr><th scope="col">Day</th>{% for s in vm.pair %}<th scope="col">{{ s.label }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for day, vals in paired_rows(vm.pair) %}
+          <tr><th scope="row">{{ day }}</th>{% for v in vals %}<td>{% if v is none %}-{% else %}{{ fmt_num(v) }} g{% endif %}</td>{% endfor %}</tr>{% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </figure>
+</section>
+{% endif %}
+
 <section class="tiles" aria-label="Twins at a glance">
 {% for card in vm.cards %}
   {% include "_tile.html" %}

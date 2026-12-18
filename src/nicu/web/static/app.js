@@ -28,6 +28,7 @@
   var pairs = links.map(function (a) { return [a, document.getElementById(a.getAttribute("href").slice(1))]; })
     .filter(function (p) { return p[1]; });
   var ticking = false;
+  var pinned = null;
   function clear(a) {
     var pad = 16;
     if (a.offsetLeft < strip.scrollLeft + pad) strip.scrollLeft = a.offsetLeft - pad;
@@ -36,9 +37,15 @@
   }
   function update() {
     ticking = false;
+    // A section counts once its top is within 24 px of the strip's bottom edge; anchors land 12 to 16 px below it.
     var line = strip.closest(".sections").getBoundingClientRect().bottom + 24;
     var cur = null;
     pairs.forEach(function (p) { if (p[1].getBoundingClientRect().top <= line) cur = p[0]; });
+    // A short last section cannot reach the top of the page: keep the chip that was tapped until the reader scrolls.
+    if (pinned) {
+      var r = document.getElementById(pinned.getAttribute("href").slice(1)).getBoundingClientRect();
+      if (r.top > window.innerHeight || r.bottom < line - 24) pinned = null; else cur = pinned;
+    }
     pairs.forEach(function (p) {
       if (p[0] === cur) { if (p[0].getAttribute("aria-current") !== "location") { p[0].setAttribute("aria-current", "location"); clear(p[0]); } }
       else p[0].removeAttribute("aria-current");
@@ -47,6 +54,13 @@
   function queue() { if (!ticking) { ticking = true; window.requestAnimationFrame(update); } }
   window.addEventListener("scroll", queue, { passive: true });
   window.addEventListener("resize", queue);
+  strip.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[href^='#']");
+    if (a && links.indexOf(a) >= 0) { pinned = a; queue(); }
+  });
+  ["wheel", "touchmove", "keydown"].forEach(function (t) {
+    window.addEventListener(t, function () { pinned = null; }, { passive: true });
+  });
   strip.addEventListener("focusin", function (e) { if (e.target.tagName === "A") clear(e.target); });
   update();
 })();

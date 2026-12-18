@@ -1,6 +1,6 @@
 {#- Glanceable stat: label, value, small second line; subj picks the subject colour. -#}
 {% macro stat(label, subj="", tag="") -%}
-<div class="stat {{ subj }}"><dt>{{ label }}{% if tag %}<span class="stat-tag">{{ tag }}</span>{% endif %}</dt><dd>{{ caller() }}</dd></div>
+<div class="stat {{ subj }}"><dt>{{ label }}{% if tag %}<span class="tag">{{ tag }}</span>{% endif %}</dt><dd>{{ caller() }}</dd></div>
 {%- endmacro %}
 
 {#- The weight, brady and follow-up stats shared by the overview tile and the detail key facts. -#}
@@ -14,8 +14,9 @@
 {% endmacro %}
 
 {% macro brady_stat(c) %}
-{% call stat("Brady today", "subj-brady", "from notes, may be incomplete" if c.brady_partial else "") %}
-  <span class="stat-value{% if not c.brady_value[0]|int(-1) >= 0 %} is-text{% endif %}{% if c.brady_value.startswith("Not in notes") %} is-empty{% endif %}">{{ c.brady_value }}</span>
+{% set quiet = c.brady_value.startswith("Not in notes") %}
+{% call stat("Brady today", "subj-brady" ~ (" is-quiet" if quiet else ""), "from notes, may be incomplete" if c.brady_partial else "") %}
+  <span class="stat-value{% if not c.brady_value[0]|int(-1) >= 0 %} is-text{% endif %}{% if quiet %} is-empty{% endif %}">{{ c.brady_value }}</span>
   {% if c.brady_sub %}<span class="stat-sub">{{ c.brady_sub }}</span>{% endif %}
 {% endcall %}
 {% endmacro %}
@@ -34,11 +35,13 @@
   <p class="idfs-latest"><span class="idfs-kicker">Feeding-skills score (IDFS), latest</span>
     <strong class="idfs-now">{% if last.readiness is not none %}readiness {{ last.readiness }}{% endif %}{% if last.readiness is not none and last.quality is not none %}, {% endif %}{% if last.quality is not none %}quality {{ last.quality }}{% endif %}</strong>
     <span class="muted idfs-when">{{ last.day_text }} {{ last.time_text }}, as written in the notes</span>{{ tag_html }}</p>
+  <p class="muted idfs-scale">Scores as written in the notes: readiness is read on a scale of 1 to 5 and quality on 1 to 4. Dots sit in one line in time order; their height means nothing.</p>
   {% if history|length > 1 %}<p class="muted idfs-cap">Last {{ history|length }} scores, oldest to latest</p>{% endif %}
   {% for name, vals in (("Readiness", history|map(attribute="readiness")|list), ("Quality", history|map(attribute="quality")|list)) %}
   {% if vals|reject("none")|list %}
   <figure class="idfs-row"><figcaption class="muted">{{ name }}</figcaption>{{ idfs_strip(vals, days, name=name, times=times)|safe }}</figure>
   {% endif %}
   {% endfor %}
+  <p class="idfs-ask">Ask the care team what these scores mean and what comes next.</p>
 </div>
 {% endmacro %}

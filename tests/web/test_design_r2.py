@@ -45,7 +45,7 @@ def test_sidenav_is_on_every_page_and_fixed_at_all_widths(db_full, who):
     rule = re.search(r"\.sidenav\s*\{([^}]*)\}", CSS).group(1)
     assert "position: fixed" in rule  # phone default: the bottom bar
     assert "bottom: 0" in rule and "env(safe-area-inset-bottom)" in rule
-    assert "--tab-h: 56px" in CSS and "--strip-h: 45px" in CSS
+    assert "--tab-h: 64px" in CSS and "--strip-h: 45px" in CSS
     assert "topbar" not in CSS
 
 
@@ -76,7 +76,8 @@ def test_nav_items_in_order_with_correct_current(db_full, who):
 
 
 def test_note_badge_is_visibly_distinct():
-    assert re.search(r"\.note-badge\s*\{[^}]*border: 2px dashed var\(--twin\)", CSS)
+    # round 6: the Note badge is the one tag style
+    assert "note-badge" not in CSS
 
 
 def test_section_strip_has_no_fade_and_ring_is_inside():
@@ -281,9 +282,7 @@ def test_palette_script_numbers_meet_the_rules():
 
 def test_links_underlined_and_neutral_rows_hollow():
     assert re.search(r"^a \{[^}]*text-decoration: underline", CSS, re.MULTILINE)
-    assert re.search(
-        r"\.row > summary::before \{[^}]*background: var\(--subject, transparent\)", CSS
-    )
+    assert "summary::before" not in CSS  # round 6: no swatch on rows
     assert (
         "subject-notes"
         not in re.sub(r"--subject-notes:[^;]*;", "", CSS).split(".subj-notes")[0]

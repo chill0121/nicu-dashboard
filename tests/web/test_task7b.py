@@ -282,7 +282,7 @@ def test_sparse_twin_is_quiet_and_collapsed(empty):
     assert "No data" not in html
     assert t.count("Nothing stated in the notes yet") == 1
     assert "Time in NICU" not in t  # an unstated stay adds nothing to the one-line status
-    assert re.search(r"Day \d+, corrected \d+w\dd", t) and "Age:" not in t
+    assert re.search(r"Day \d+ corrected age \d+ weeks? \d+ days?", t) and "Age:" not in t
     assert 'id="feeds"' not in html and 'id="tests"' not in html
 
 
@@ -303,7 +303,7 @@ def test_jump_nav_and_brady_after_growth(db):
         assert f'href="#{anchor}"' in nav
     order = [html.index(f'id="{s}"') for s in ("followups", "growth", "brady", "feeds", "tests", "notes")]
     assert order == sorted(order)
-    assert "scroll-margin-top" in rule(".panel")
+    assert "scroll-margin-top" not in rule(".panel")  # r5: scroll-padding-top alone sets the offset
     assert "Back to top" in html
     assert "min-height: 44px" in rule(".jump a")
 

@@ -121,18 +121,18 @@ MEANINGS = {
     "color-bg": ("Page background", "body", "bg"),
     "color-surface": (
         "Card surface",
-        "cards, panels, tiles, sidebar, tab bar, chips, status strip",
+        "sidebar, tab bar, chips, status strip, banner, follow-up fold",
         "surface",
     ),
     "color-raised": (
         "Raised surface",
-        "card header bars, hover, twin header panel",
+        "hover, current chip, nav sidebar hover",
         "raised",
     ),
-    "color-border": ("Hairline border", "dividers inside cards (decorative)", "hair"),
+    "color-border": ("Hairline border", "dividers between rows (decorative)", "hair"),
     "color-outline": (
         "Card outline",
-        "outline of every card, tile and strip, so a card is visible on the page",
+        "rule above every open section and tile, outline of the status strip and banner",
         "outline",
     ),
     "color-border-strong": (
@@ -165,44 +165,44 @@ MEANINGS = {
     "color-critical": ("Critical or error only", "failed-update strip", "text"),
     "color-critical-bg": ("Tint behind critical", "reserved", "none"),
     "twin-a": (
-        "Twin A identity (fill, edge)",
+        "Twin A identity (fill, line)",
         "nav item, tile and card edge, header edge",
         "ui",
     ),
     "twin-a-text": (
         "Twin A identity as text",
-        "tile and card title, nav label",
+        "tile and section title, line-end label, nav label",
         "text",
     ),
     "twin-b": (
-        "Twin B identity (fill, edge)",
-        "nav item, tile and card edge, header edge",
+        "Twin B identity (fill, line)",
+        "nav bead, twin data lines and markers, masthead bead",
         "ui",
     ),
     "twin-b-text": (
         "Twin B identity as text",
-        "tile and card title, nav label",
+        "tile and section title, line-end label, nav label",
         "text",
     ),
     "subject-summary": (
         "Subject: Summary (ink)",
-        "summary card edge, chip, heading dot",
+        "summary heading mark, chip",
         "text",
     ),
     "subject-followups": (
         "Subject: Follow-ups (same hue as alert)",
-        "follow-ups edge, chip, tile marker",
+        "follow-ups heading mark, chip",
         "text",
     ),
-    "subject-growth": ("Subject: Growth", "growth edge, charts, weight marker", "text"),
+    "subject-growth": ("Subject: Growth", "growth heading mark, single-twin growth charts", "text"),
     "subject-brady": (
         "Subject: Bradycardia",
-        "brady edge, event strip, marker",
+        "brady heading mark, event strip, chip",
         "text",
     ),
-    "subject-feeds": ("Subject: Feeds", "feeds edge, intake strip, marker", "text"),
-    "subject-labs": ("Subject: Labs", "labs edge, lab sparklines, marker", "text"),
-    "subject-notes": ("Subject: Notes (taupe)", "notes edge, chip only", "text"),
+    "subject-feeds": ("Subject: Feeds", "feeds heading mark, intake strip, chip", "text"),
+    "subject-labs": ("Subject: Labs", "labs heading mark, lab sparklines, chip", "text"),
+    "subject-notes": ("Subject: Notes (taupe)", "notes heading mark, chip", "text"),
     "nav-home": ("Overview item accent", "Overview nav item", "text"),
     "focus-on-fill": (
         "Focus ring on a filled nav item",
@@ -240,7 +240,37 @@ def markdown() -> None:
         )
 
 
+def verify() -> list[str]:
+    """Failures of the AA gate, for both themes, on the page background and the surface.
+
+    Sections are open (round 6), so text sits on --color-bg as well as on cards; twin colours
+    draw the twin data lines on the page and need 3:1 as UI parts; the rule between sections
+    and tag borders are checked against the page too.
+    """
+    light, dark = blocks()
+    bad: list[str] = []
+    for name, t in (("dark", dark), ("light", light)):
+        for ground in ("color-bg", "color-surface"):
+            for k in TEXT_ON_SURFACES:
+                if ratio(t[k], t[ground]) < 4.5:
+                    bad.append(f"{name}: {k} on {ground} {ratio(t[k], t[ground]):.2f} < 4.5")
+            for k in ("color-border-strong", "twin-a", "twin-b", "color-outline"):
+                need = 2.0 if k == "color-outline" else 3.0
+                if ratio(t[k], t[ground]) < need:
+                    bad.append(f"{name}: {k} on {ground} {ratio(t[k], t[ground]):.2f} < {need}")
+        for f in FOCUS_FILLS:
+            if ratio(t["focus-on-fill"], t[f]) < 3:
+                bad.append(f"{name}: focus ring on {f} < 3")
+        if de(t["twin-a"], t["twin-b"]) < 15 or de(t["twin-a"], t["twin-b"], DEUTAN) < 15:
+            bad.append(f"{name}: twin lines too close")
+    return bad
+
+
 def main() -> None:
+    if "--verify" in sys.argv:
+        failures = verify()
+        print("\n".join(failures) or "AA gate: ok")
+        sys.exit(1 if failures else 0)
     if "--markdown" in sys.argv:
         markdown()
         return

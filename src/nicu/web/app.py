@@ -25,6 +25,9 @@ from nicu.web.charts import (
     fmt_num,
     idfs_strip,
     line_chart,
+    paired_line_chart,
+    paired_rows,
+    paired_scale_start,
     sparkline,
 )
 from nicu.web.refresh import (
@@ -158,6 +161,9 @@ def create_app(
         idfs_strip=idfs_strip,
         day_marks=day_marks,
         line_chart=line_chart,
+        paired_line_chart=paired_line_chart,
+        paired_rows=paired_rows,
+        paired_scale_start=paired_scale_start,
         intake_strip=intake_strip,
         fmt_num=fmt_num,
         nav_twins=lambda: nav_twins(cfg),

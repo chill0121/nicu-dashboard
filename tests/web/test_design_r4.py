@@ -28,7 +28,9 @@ def nav(html: str) -> str:
 
 # 1. sidebar and bottom bar --------------------------------------------------------------------
 def test_no_powerline_chevrons_in_templates_or_css():
-    assert "clip-path" not in CSS_CODE and "polygon(" not in CSS_CODE
+    # round 7: the paired line reveal is the one use of clip-path (an animation, not a shape)
+    no_reveal = re.sub(r"@keyframes pair-reveal \{.*?\}\s*\}", "", CSS_CODE, flags=re.DOTALL)
+    assert "clip-path" not in no_reveal and "polygon(" not in CSS_CODE
     for pattern in (r"\.crumb", r"\.switch\b", r"\.home\b", r"\.tw\b", r"\.topbar", r"\.seg\b", "chevron", "powerline"):
         assert not re.search(pattern, CSS_CODE, re.IGNORECASE), pattern
     for f in (WEB / "templates").glob("*.html"):
@@ -44,7 +46,7 @@ def test_sidebar_on_every_page_for_every_role(db_full, who):
     for path in pages(c, who):
         html = c.get(path, headers=who).text
         assert html.count('aria-label="Pages"') == 1, path
-        assert html.index('class="skip-link"') < html.index('aria-label="Pages"') < html.index('id="main"')
+        assert html.index('class="skip-link"') < html.index('id="main"') < html.index('aria-label="Pages"')  # r5: nav after main
         n = nav(html)
         assert re.findall(r'<a class="nav-item[^"]*" href="([^"]*)"', n) == ["/", "/patient/twin_a", "/patient/twin_b"]
         page_marks = re.findall(r'<a class="nav-item[^"]*" href="([^"]*)"[^>]*aria-current="page"', n)
@@ -53,7 +55,7 @@ def test_sidebar_on_every_page_for_every_role(db_full, who):
         elif "/note/" in path:
             assert page_marks == []  # the twin stays current ("true") and the header says Note
             assert 'href="/patient/twin_a"' in re.search(r'<a [^>]*aria-current="true"[^>]*>', n).group(0)
-            assert '<span class="note-badge">Note</span>' in html
+            assert '<span class="tag">Note</span>' in html
         else:
             assert page_marks == [path]
     # Refresh stays parent-only
@@ -71,7 +73,7 @@ def test_bottom_bar_is_the_same_nav_and_css_toggles_the_layout(db_full):
     media = re.search(r"@media \(min-width: 720px\) \{\s*\.sidenav \{([^}]*)\}", CSS_CODE).group(1)
     assert "top: 0" in media and "width: calc(var(--side-w)" in media and "border-top: 0" in media
     # tap targets: tab bar item 56 px, sidebar item 48 px (both at least 44)
-    assert "--tab-h: 56px" in CSS_CODE and re.search(r"\.nav-item \{[^}]*min-height: var\(--tab-h\)", CSS_CODE)
+    assert "--tab-h: 64px" in CSS_CODE and re.search(r"\.nav-item \{[^}]*min-height: var\(--tab-h\)", CSS_CODE)
     # nothing hidden behind the fixed bar
     assert re.search(r"\.content \{[^}]*padding: 0 env\(safe-area-inset-right\) calc\(var\(--tab-h\)", CSS_CODE)
     assert "scroll-padding-bottom: calc(var(--tab-h)" in CSS_CODE
@@ -88,7 +90,7 @@ def test_current_item_has_non_colour_cues_and_long_labels_ellipsis(db_full):
     assert 'aria-label="Twin B"' in n and n.count('class="icon check"') == 1
     assert re.search(r"\.nav-item\.is-current[^{]*\{[^}]*font-weight: 800", CSS_CODE)
     assert re.search(r"\.nav-item\.is-current \.nav-label \{[^}]*text-decoration: underline", CSS_CODE)
-    assert re.search(r"\.nav-label \{[^}]*text-overflow: ellipsis", CSS_CODE)
+    assert re.search(r"\.nav-label \{[^}]*-webkit-line-clamp: 2", CSS_CODE)
     assert re.search(r"a\.nav-item:focus-visible", CSS_CODE)
 
 
@@ -110,7 +112,8 @@ def test_section_strip_sticks_to_the_top_of_the_content_and_scroll_margins_follo
     assert "--stick-total: calc(var(--top-sticky) + var(--strip-h))" in CSS_CODE
     assert "bar-sticky" not in CSS_CODE and "--bar-h" not in CSS_CODE
     assert "scroll-padding-top: calc(var(--stick-total)" in CSS_CODE
-    assert re.search(r"\.panel, \.keyfacts \{ scroll-margin-top: calc\(var\(--stick-total\)", CSS_CODE)
+    # r5: the html scroll-padding-top is the only offset; a scroll-margin-top would add to it
+    assert "scroll-margin-top" not in CSS_CODE
 
 
 # 2. IDFS history ------------------------------------------------------------------------------
@@ -235,7 +238,8 @@ def test_line_chart_has_axis_lines_ticks_and_readable_text():
 
 def test_sparkline_has_axis_lines():
     svg = charts.sparkline([1.0, 3.0, 2.0, 4.0])
-    assert svg.count('class="axis-line"') >= 2 + 2
+    # r5: y axis and its ticks only; a 28 px trend line has no room for a labelled x axis
+    assert svg.count('class="axis-line"') >= 1 + 2
     assert charts.sparkline([]) == ""
 
 
