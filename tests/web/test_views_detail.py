@@ -231,7 +231,7 @@ def test_labs_latest_per_test_flag_trend_and_new_first(tmp_path):
     # two successful syncs: the labs seen in the later one are new
     for start, end in ((NOW - timedelta(hours=10), NOW - timedelta(hours=9)),
                        (NOW - timedelta(hours=4), NOW - timedelta(hours=3))):  # fmt: skip
-        rid = runs.start_run(conn, "cron", start)
+        rid = runs.start_run(conn, "pipeline", start)
         runs.record_patient_result(conn, rid, "twin_a", runs.PatientResult("ok"))
         runs.finish_run(conn, rid, end)
     conn.commit()
@@ -261,7 +261,7 @@ def test_labs_not_new_when_seen_before_previous_sync(tmp_path):
     )
     for start, end in ((NOW - timedelta(hours=10), NOW - timedelta(hours=9)),
                        (NOW - timedelta(hours=4), NOW - timedelta(hours=3))):  # fmt: skip
-        rid = runs.start_run(conn, "cron", start)
+        rid = runs.start_run(conn, "pipeline", start)
         runs.record_patient_result(conn, rid, "twin_a", runs.PatientResult("ok"))
         runs.finish_run(conn, rid, end)
     labs = build_detail(conn, make_cfg(), "twin_a", NOW).labs

@@ -133,3 +133,47 @@ def test_privacy_check_allows_timezone_and_ai_keys(tmp_path):
         "max_usd_per_run = 2.0\nmax_workers = 4\n"
     )
     assert pc.config_values([p]) == {}
+
+
+def test_tree_scan_includes_the_root_example_files():
+    files = pc.tree_files()
+    assert str(EXAMPLE) in files
+    assert pc.find_violations(files, {}) == []
+
+
+def test_tree_scan_reaches_root_example_files_of_any_name(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "other.example.toml").write_text("email = 'a@" + "real-looking.org'\n")
+    files = pc.tree_files(tmp_path)
+    assert [Path(k).name for k in files] == ["other.example.toml"]
+    assert pc.find_violations(files, {})  # the gate would flag it
+
+
+def test_example_config_coordinates_are_plainly_invented():
+    text = EXAMPLE.read_text()
+    assert "hospital_lat = 12.34" in text and "hospital_lon = -56.78" in text
+
+
+def test_coordinates_in_the_config_are_collected_and_caught(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[context]\nhospital_lat = 40.1234\nhospital_lon = -75.4321\n")
+    vals = pc.config_values([p])
+    assert {"40.1234", "-75.4321", "40.123", "-75.432"} <= set(vals)
+    assert len(pc.find_violations({"a.md": "the hospital is at 40.1234, -75.4321"}, vals)) >= 2
+    assert pc.find_violations({"a.md": "rounded to 40.123 here"}, vals)
+
+
+def test_two_decimal_coordinate_by_key_name_and_long_float_by_shape(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[context]\nhospital_lat = 40.12\n[x]\nratio = 0.12345\nmax_usd = 2.0\nn = 7\n")
+    vals = pc.config_values([p])
+    assert "40.12" in vals and "0.12345" in vals
+    assert "2.0" not in vals and "7" not in vals
+
+
+def test_example_placeholder_coordinates_are_not_sensitive(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[context]\nhospital_lat = 12.34\nhospital_lon = -56.78\n")
+    ex = tmp_path / "ex.toml"
+    ex.write_text("[context]\nhospital_lat = 12.34\nhospital_lon = -56.78\n")
+    assert pc.config_values([p], ex) == {}

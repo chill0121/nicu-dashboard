@@ -1,8 +1,10 @@
 """Command line entry point. Output never contains tokens, ids or error text."""
 
 import argparse
+import dataclasses
 import json
 import re
+import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,6 +19,15 @@ from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_do
 from nicu.fhir.oauth import LoginError, run_local_login
 from nicu.locking import AlreadyRunning, file_lock
 from nicu.pipeline import LOCK_NAME, PipelineResult, run_pipeline
+from nicu.schedule import (
+    NOTICE_NO_KEY,
+    needs_login,
+    pipeline_is_fresh,
+    rotate_own_log,
+    set_notice,
+    summary_due,
+    summary_should_wait,
+)
 from nicu.secrets import TokenStore
 from nicu.store.db import connect, connect_readonly
 from nicu.sync import run_sync
@@ -26,6 +37,10 @@ from nicu.tools.changes import build_changes, format_changes
 from nicu.tools.notes_report import build_notes_report, format_notes_report
 from nicu.tools.probe import build_probe, format_probe
 from nicu.tools.shape import shape_dump
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -48,6 +63,9 @@ def _parser() -> argparse.ArgumentParser:
         "--export", action="store_true", help="rewrite the JWKS from the stored key"
     )
     keygen.add_argument("--out", type=Path, default=Path("docs/jwks.json"))
+    ckey = sub.add_parser("context-key", help="store the Google Routes key in the Keychain")
+    ckey_sub = ckey.add_subparsers(dest="context_key_command", required=True)
+    ckey_sub.add_parser("set", help="read the key from stdin without echo")
     explore = sub.add_parser(
         "explore-notes", help="extract note facts with the Claude API; prints counts only"
     )
@@ -66,6 +84,11 @@ def _parser() -> argparse.ArgumentParser:
     pipeline.add_argument("--max-notes", type=int, default=None,
                           help="send at most N notes (never more than ai.max_notes_per_run)")
     pipeline.add_argument("--yes", action="store_true", help="send the notes (default: estimate)")
+    pipeline.add_argument(
+        "--if-stale", type=int, default=None, metavar="MINUTES",
+        help="scheduled mode: do nothing when a sync finished within MINUTES; "
+             "a busy lock exits 0",
+    )
     derived = sub.add_parser("derived-report", help="counts-only report of the derived tables")
     regd = sub.add_parser(
         "reguard",
@@ -84,7 +107,7 @@ def _parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="run the web app on 127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument(
-        "--deployed", action="store_true", help="trust the Cloudflare Access header (no dev user)"
+        "--deployed", action="store_true", help="require a verified Cloudflare Access token (no dev user)"
     )
     summarize = sub.add_parser(
         "summarize", help="write the daily AI summary per patient; prints counts only"
@@ -93,6 +116,28 @@ def _parser() -> argparse.ArgumentParser:
     summarize.add_argument("--force", action="store_true",
                            help="regenerate even when today's summary exists or no note is new")
     summarize.add_argument("--yes", action="store_true", help="call the API (default: estimate)")
+    summarize.add_argument(
+        "--if-due", action="store_true",
+        help="scheduled mode: only patients whose daily summary is due; a busy lock exits 0",
+    )
+    service = sub.add_parser("service", help="manage the launchd agents (labels and counts only)")
+    svc_sub = service.add_subparsers(dest="service_command", required=True)
+    svc_install = svc_sub.add_parser("install", help="write and load the agents (idempotent)")
+    svc_install.add_argument("--with-tunnel", action="store_true")
+    svc_install.add_argument(
+        "--no-start", action="store_true",
+        help="do not run the pipeline and summary right now (they run at their next slot)",
+    )
+    svc_sub.add_parser("uninstall", help="unload and remove this prefix's agents")
+    svc_sub.add_parser("status", help="loaded state, last exit, last success, bind check")
+    svc_logs = svc_sub.add_parser("logs", help="tail the agent logs")
+    svc_logs.add_argument("--lines", type=int, default=50)
+    for p in svc_sub.choices.values():  # also accepted after the action name
+        p.add_argument("--config", type=Path, default=argparse.SUPPRESS)
+    check_dep = sub.add_parser(
+        "check-deploy", help="confirm the public host is fully gated by Access (pass/fail only)"
+    )
+    check_dep.add_argument("--config", type=Path, default=None)
     synthetic = sub.add_parser("synthetic", help="invented data for UI development (no real data)")
     syn_sub = synthetic.add_subparsers(dest="synthetic_command", required=True)
     syn_load = syn_sub.add_parser("load", help="build a synthetic database under --data-dir")
@@ -100,7 +145,7 @@ def _parser() -> argparse.ArgumentParser:
     syn_load.add_argument("--seed", type=int, default=1)
     syn_load.add_argument("--days", type=int, default=19)
     for p in (auth, sync, wipe, probe, changes, shape, keygen, explore, report, pipeline, derived,
-              regd, trace, serve, summarize):
+              regd, trace, serve, summarize, service):
         p.add_argument("--config", type=Path, default=None)
     return parser
 
@@ -137,7 +182,88 @@ def _cmd_auth(cfg: Config, args) -> int:
             )
             return 1
     print(f"Authorized {patient.label}.")
-    return 0
+    return _sync_after_auth(cfg, patient)
+
+
+AUTH_SYNC_WAIT_SECONDS = 120
+AUTH_SYNC_POLL_SECONDS = 2
+PIPELINE_LOCK_WAIT_SECONDS = 600  # a scheduled pipeline waits this long for the shared lock
+PIPELINE_LOCK_POLL_SECONDS = 5
+KEY_PROBLEM_LINE = (
+    "No usable API key: notes were not sent this run; sync and rebuild went ahead. "
+    "Exiting 1 so the service status shows it."
+)
+SYNC_NOT_RUN_LINE = "Signed in, but the update did not run. Run nicu pipeline --yes now."
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _sync_after_auth(cfg: Config, patient) -> int:
+    """One pipeline run for this patient right after login, with extraction skipped.
+
+    It syncs, normalizes and derives under the shared lock (no API spend; notes go out at the
+    next scheduled slot), so the dashboard's cards match the "updated" time. Waits for the lock
+    (polling) and never stays silent: when the run cannot happen or is interrupted it prints a
+    fixed line and returns non-zero.
+    """
+    # The pipeline row makes the whole dashboard "fresh", so refresh every patient who can be
+    # synced (has a stored sign-in and does not need one), not only the one who just signed in.
+    store = TokenStore(cfg.keychain_service)
+    check = connect(cfg.data_dir)
+    try:
+        others = tuple(
+            p for p in cfg.patients
+            if p.key != patient.key and store.load(p.key) is not None
+            and not needs_login(check, p.key)
+        )
+    finally:
+        check.close()
+    one = dataclasses.replace(cfg, patients=(patient, *others))
+    deadline = _monotonic() + AUTH_SYNC_WAIT_SECONDS
+    try:
+        while True:
+            try:
+                conn = connect(cfg.data_dir)
+                try:
+                    with httpx.Client(timeout=60) as http:
+                        result = run_pipeline(
+                            one, conn,
+                            store=TokenStore(cfg.keychain_service),
+                            http=http,
+                            client_factory=lambda: None,  # extraction is skipped
+                            now=_now,
+                            skip_extract=True,
+                        )  # fmt: skip
+                finally:
+                    conn.close()
+                break
+            except AlreadyRunning:
+                if _monotonic() >= deadline:
+                    print(SYNC_NOT_RUN_LINE)
+                    return 1
+                _sleep(AUTH_SYNC_POLL_SECONDS)
+    except KeyboardInterrupt:
+        print(SYNC_NOT_RUN_LINE)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"The update after sign-in stopped by an error ({_class_name(exc)}).")
+        return 1
+    conn = connect(cfg.data_dir)
+    try:
+        still = needs_login(conn, patient.key)
+    finally:
+        conn.close()
+    if still:
+        print(f"{patient.label} still needs a sign-in. Run nicu auth {patient.key} again.")
+        return 1
+    print(f"Updated {patient.label}.")
+    return 1 if any(v != "updated" for v in result.patients.values()) else 0
 
 
 def _cmd_sync(cfg: Config, args) -> int:
@@ -376,7 +502,7 @@ def _print_pipeline(
           f"cap ai.max_notes_per_run={cfg.ai.max_notes_per_run})")
     print(f"estimated cost: ${result.estimate_usd:.2f} (cap ai.max_usd_per_run=${cfg.ai.max_usd_per_run:.2f})")
     if skip_extract:
-        print("extraction skipped (--skip-extract).")
+        print("extraction skipped.")
     elif not send:
         if result.to_send:
             print("Re-run with --yes to send them.")
@@ -389,12 +515,43 @@ def _print_pipeline(
     print("derived rows (updated patients): " + (", ".join(f"{k}={v}" for k, v in result.derived_counts.items()) or "none"))
 
 
+def _scheduled_guard(cfg: Config, stale_minutes: int, quiet_login: bool = False) -> Config | None:
+    """Scheduled-mode gate: None when nothing is to be done (fresh, or everyone needs login),
+    else the config narrowed to the patients that do not need a sign-in."""
+    guard_conn = connect(cfg.data_dir)
+    try:
+        if pipeline_is_fresh(guard_conn, _now(), stale_minutes):
+            print("fresh: no run needed.")
+            return None
+        waiting = [p for p in cfg.patients if needs_login(guard_conn, p.key)]
+    finally:
+        guard_conn.close()
+    if waiting:
+        if not quiet_login:
+            print("needs login: run nicu auth for the patients that need it.")
+        cfg = dataclasses.replace(cfg, patients=tuple(p for p in cfg.patients if p not in waiting))
+        if not cfg.patients:
+            return None
+    return cfg
+
+
 def _cmd_pipeline(cfg: Config, args) -> int:
     if args.max_notes is not None and args.max_notes < 1:
         print("--max-notes must be at least 1.")
         return 2
+    scheduled = args.if_stale is not None
+    if scheduled and args.if_stale < 1:
+        print("--if-stale must be at least 1.")
+        return 2
+    if scheduled:
+        rotate_own_log(cfg.data_dir, "pipeline")
+        run_cfg = _scheduled_guard(cfg, args.if_stale)
+        if run_cfg is None:
+            return 0
+        cfg = run_cfg
     send = args.yes and not args.skip_extract
     key = None
+    key_problem = False
     if send:
         if notes.sdk_debug_logging_requested():
             print("Refusing to send notes while ANTHROPIC_LOG is set to debug. Unset it first.")
@@ -403,41 +560,67 @@ def _cmd_pipeline(cfg: Config, args) -> int:
             key = notes.resolve_api_key()
         except Exception as exc:  # noqa: BLE001 - class name only
             print(f"Could not read the API key ({_class_name(exc)}).")
-            return 1
-        if key is None:
+            if not scheduled:
+                return 1
+            key_problem = True
+        if key is None and not key_problem:
             print(
                 "No API key: set ANTHROPIC_API_KEY or store it in the Keychain "
                 f"(service {notes.KEYRING_SERVICE}, account {notes.KEYRING_USERNAME})."
             )
-            return 2
+            if not scheduled:
+                return 2
+            key_problem = True
+        if key_problem:  # scheduled: the sync and rebuild still happen, only extraction is skipped
+            print(KEY_PROBLEM_LINE)
+            send = False
 
     def client_factory():
         return notes.make_anthropic_client(key)  # called only when notes are sent
 
     stats = ExtractionStats()
+    deadline = _monotonic() + PIPELINE_LOCK_WAIT_SECONDS
+    waited = False
     try:
-        conn = connect(cfg.data_dir)
-        with httpx.Client(timeout=60) as http:
-            result = run_pipeline(
-                cfg, conn,
-                store=TokenStore(cfg.keychain_service),
-                http=http,
-                client_factory=client_factory,
-                now=lambda: datetime.now(UTC),
-                skip_sync=args.skip_sync,
-                skip_extract=not send,
-                max_notes=args.max_notes,
-                stats=stats,
-                progress=print,
-            )  # fmt: skip
-        sync_rows = (
-            conn.execute(
-                "SELECT * FROM sync_patient_results WHERE run_id=? ORDER BY rowid",
-                (result.sync_run_id,),
-            ).fetchall()
-            if result.sync_run_id is not None
-            else []
-        )
+        while True:
+            if waited:  # the holder may have been another pipeline that just finished
+                run_cfg = _scheduled_guard(cfg, args.if_stale, quiet_login=True)
+                if run_cfg is None:
+                    return 0
+                cfg = run_cfg
+            try:
+                conn = connect(cfg.data_dir)
+                with httpx.Client(timeout=60) as http:
+                    result = run_pipeline(
+                        cfg, conn,
+                        store=TokenStore(cfg.keychain_service),
+                        http=http,
+                        client_factory=client_factory,
+                        now=_now,
+                        skip_sync=args.skip_sync,
+                        skip_extract=not send,
+                        max_notes=args.max_notes,
+                        stats=stats,
+                        progress=print,
+                    )  # fmt: skip
+                sync_rows = (
+                    conn.execute(
+                        "SELECT * FROM sync_patient_results WHERE run_id=? ORDER BY rowid",
+                        (result.sync_run_id,),
+                    ).fetchall()
+                    if result.sync_run_id is not None
+                    else []
+                )
+                break
+            except AlreadyRunning:
+                if not scheduled:
+                    raise
+                # Whoever holds the lock may be a summarize, not a pipeline: wait for it.
+                if _monotonic() >= deadline:
+                    print("busy")
+                    return 0
+                _sleep(PIPELINE_LOCK_POLL_SECONDS)
+                waited = True
     except AlreadyRunning:
         print("Another sync or pipeline is already running.")
         return 3
@@ -448,14 +631,19 @@ def _cmd_pipeline(cfg: Config, args) -> int:
     except Exception as exc:  # noqa: BLE001 - class name only
         print(f"Pipeline stopped by an unexpected error ({_class_name(exc)}).")
         return 1
-    _print_pipeline(cfg, result, sync_rows, send, args.skip_extract)
+    _print_pipeline(cfg, result, sync_rows, send, args.skip_extract or key_problem)
+    if key_problem or send:  # the web status note follows the last run that tried to read notes
+        set_notice(conn, NOTICE_NO_KEY, key_problem, _now())
     ext = result.extraction
     failed = (
-        any(s != "updated" for s in result.patients.values())
+        any(
+            s != "updated" and not (scheduled and s == "sync auth_expired")  # needs login: exit 0
+            for s in result.patients.values()
+        )
         or result.extraction_error is not None
         or (ext is not None and (ext.stopped_early or ext.auth_failed is not None or _none_ok(ext)))
     )
-    return 1 if failed else 0
+    return 1 if failed or key_problem else 0  # a key problem shows up in `service status`
 
 
 def _none_ok(stats: ExtractionStats) -> bool:
@@ -536,8 +724,20 @@ def _cmd_summarize(cfg: Config, args) -> int:
     if keys is None:
         print("Unknown patient key.")
         return 2
-    now = datetime.now(UTC)
+    if args.if_due and args.force:
+        print("--force cannot be combined with --if-due.")
+        return 2
+    now = _now()
     conn = connect(cfg.data_dir)
+    if args.if_due:
+        rotate_own_log(cfg.data_dir, "summarize")
+        keys = [k for k in keys if summary_due(conn, cfg, k, now)[0]]
+        if not keys:
+            print("not due: no summary to write now.")
+            return 0
+        if summary_should_wait(conn, cfg, now):
+            print("not due: waiting for update")
+            return 0
     if not args.yes:
         print(f"model: {cfg.summary.model}; cap ai.summary_max_usd_per_run="
               f"${cfg.summary.max_usd_per_run:.2f}")
@@ -577,6 +777,9 @@ def _cmd_summarize(cfg: Config, args) -> int:
                 results[key] = res
                 spent += res.usd
     except AlreadyRunning:
+        if args.if_due:
+            print("busy")
+            return 0
         print("Another sync or pipeline is already running.")
         return 3
     except KeyboardInterrupt:
@@ -594,18 +797,74 @@ def _cmd_summarize(cfg: Config, args) -> int:
     return 1 if attempted and all(r.status != "ok" for r in attempted) else 0
 
 
+SERVE_NEEDS_ACCESS = (
+    "serve --deployed needs web.public_host and a [web.access] section"
+    " (team_domain and audience); not starting."
+)
+
+
 def _cmd_serve(cfg: Config, args) -> int:
     import uvicorn
 
-    from nicu.web.app import create_app
+    from nicu.web.app import create_app, public_host_ok
 
+    rotate_own_log(cfg.data_dir, "web")  # before the refusal: a restart loop must not grow it
+    if args.deployed and (cfg.web.access is None or not public_host_ok(cfg.web.public_host)):
+        print(SERVE_NEEDS_ACCESS)
+        return 2
     app = create_app(
         cfg,
         conn_factory=lambda: connect(cfg.data_dir),
         deployed=args.deployed,
     )
-    uvicorn.run(app, host="127.0.0.1", port=args.port)  # never 0.0.0.0
+    # never 0.0.0.0. Deployed: no access log, request paths hold document ids and follow-up keys.
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=not args.deployed)
     return 0
+
+
+def _service_deps():
+    from nicu.service.manage import Deps
+
+    return Deps()
+
+
+def _cmd_service(cfg: Config, args) -> int:
+    from nicu.config import DEFAULT_CONFIG_PATH
+    from nicu.service import manage
+
+    deps = _service_deps()
+    sc = args.service_command
+    if sc == "install":
+        import os
+        import sys
+
+        conf = args.config or (Path(os.environ["NICU_CONFIG"]) if os.environ.get("NICU_CONFIG")
+                               else DEFAULT_CONFIG_PATH)
+        return manage.install(cfg, deps, Path(sys.executable), Path(conf).expanduser().resolve(),
+                              args.with_tunnel, print, start_now=not args.no_start)
+    if sc == "uninstall":
+        return manage.uninstall(cfg, deps, print)
+    if sc == "status":
+        return manage.status(cfg, deps, print)
+    return manage.logs(cfg, deps, args.lines, print)
+
+
+def _check_deploy_client():
+    return httpx.Client(timeout=10.0, trust_env=False, follow_redirects=False)
+
+
+def _cmd_check_deploy(cfg: Config, args) -> int:
+    from nicu.tools import check_deploy
+
+    web = cfg.web
+    if not web.public_host or web.access is None:
+        print("Config error: check-deploy needs [web] public_host and a [web.access] section.")
+        return 2
+    with _check_deploy_client() as http:
+        findings = check_deploy.check(web.public_host, web.access.team_domain, http)
+    for line in check_deploy.format_findings(findings):
+        print(line)
+    return 0 if all(f.ok for f in findings) else 1
 
 
 def _is_real_data_dir(path: Path) -> bool:
@@ -639,8 +898,24 @@ def _cmd_synthetic(args) -> int:
     return 0
 
 
+def _cmd_context_key(args) -> int:
+    import getpass
+
+    from nicu.secrets import store_google_key
+
+    value = getpass.getpass("Google Routes API key: ").strip()
+    if not value:
+        print("No key entered.")
+        return 1
+    store_google_key(value)
+    print("stored")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "context-key":
+        return _cmd_context_key(args)
     if args.command == "synthetic":
         return _cmd_synthetic(args)
     try:
@@ -664,6 +939,8 @@ def main(argv: list[str] | None = None) -> int:
         "brady-trace": _cmd_brady_trace,
         "serve": _cmd_serve,
         "summarize": _cmd_summarize,
+        "service": _cmd_service,
+        "check-deploy": _cmd_check_deploy,
     }
     return commands[args.command](cfg, args)
 

@@ -220,6 +220,16 @@ CREATE TABLE IF NOT EXISTS summaries (
     attempts INTEGER,
     UNIQUE (patient_key, local_date)
 );
+CREATE TABLE IF NOT EXISTS run_notices (
+    kind TEXT PRIMARY KEY,
+    set_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_cache (
+    kind TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
 """
 
 # Table ownership. Rebuilds clear and refill only their own group, plus the

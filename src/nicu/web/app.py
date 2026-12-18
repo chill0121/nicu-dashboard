@@ -1,13 +1,17 @@
 """FastAPI app skeleton: identity middleware and stub routes."""
 
+import asyncio
+import contextlib
 import sqlite3
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Request
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
@@ -17,8 +21,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from nicu.config import Config
+from nicu.context.refresh import refresh_context
 from nicu.derive import brady, followups
-from nicu.web.auth import Identity, require_parent, resolve_identity
+from nicu.secrets import resolve_google_key
+from nicu.web import access as access_mod
+from nicu.web.auth import Identity, header_values, require_parent, resolve_identity
 from nicu.web.charts import (
     bar_strip,
     day_marks,
@@ -37,9 +44,12 @@ from nicu.web.refresh import (
     default_summary_run,
 )
 from nicu.web.views import (
+    CONTEXT_UNAVAILABLE,
+    DRIVE_UNAVAILABLE,
     NEVER,
-    SHOW_DRIVE_WEATHER,
+    WEATHER_UNAVAILABLE,
     OverviewVM,
+    build_context,
     build_detail,
     build_note,
     build_overview,
@@ -48,8 +58,18 @@ from nicu.web.views import (
     twin_slot,
 )
 
+RESOLVE_KEY = object()  # context_key default: look the key up (environment, then Keychain)
+CONTEXT_BUDGET_S = 4.0  # how long /context waits for a due fetch before showing the cache
+CONTEXT_HTTP_TIMEOUT_S = 3.0
+CONTEXT_MAX_POLLS = 5  # a loading strip re-asks every 3 s this many times, then shows the calm line
 OPEN_PATHS = frozenset({"/healthz"})
 FORBIDDEN_BODY = "Not allowed."  # generic: no email, name or config value
+# On every response the app serves, its 403s included (set in `_harden`): check-deploy fails
+# any public (unauthenticated) probe that sees it, because that means Access did not gate the
+# request. Cloudflare adds cf-ray to the app's own denial too, so cf-ray alone proves nothing.
+MARKER_HEADER = "X-NICU-App"
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})  # loopback names, any port
+CF_HEADER_PREFIX = "cf-"  # every header Cloudflare adds (Cf-Ray, Cf-Connecting-Ip, Cf-Access-*)
 
 
 WEB_DIR = Path(__file__).parent
@@ -98,9 +118,61 @@ def same_origin_ok(headers, allow_headerless: bool) -> bool:
     return True
 
 
+def _single_host(headers) -> str | None:
+    values = header_values(headers, "host")
+    return values[0].strip().lower() if len(values) == 1 else None
+
+
+def is_loopback_host(host: str) -> bool:
+    """127.0.0.1, localhost or [::1], each with an optional non-empty ASCII-digit port."""
+    if host.startswith("[::1]"):
+        name, rest = "[::1]", host[len("[::1]"):]
+    else:
+        name, sep, port = host.partition(":")
+        rest = sep + port
+    if name not in LOCAL_HOSTS:
+        return False
+    if rest == "":
+        return True
+    port = rest[1:]
+    return rest[0] == ":" and port != "" and port.isascii() and port.isdigit()
+
+
+def host_allowed(headers, public_host: str) -> bool:
+    """Deployed Host check (DNS rebinding): exactly one Host header, equal to the public
+    host (no port) or a loopback name with an optional numeric port."""
+    host = _single_host(headers)
+    if host is None:
+        return False
+    return host == public_host.strip().lower() or is_loopback_host(host)
+
+
+def local_request_ok(headers) -> bool:
+    """Local (non-deployed) mode answers only direct loopback requests.
+
+    A request with any Cloudflare header, or a Host that is not loopback, came through the
+    tunnel (or a rebound browser): it must never become the dev user.
+    """
+    if any(k.lower().startswith(CF_HEADER_PREFIX) for k in headers):
+        return False
+    host = _single_host(headers)
+    return host is not None and is_loopback_host(host)
+
+
+def public_host_ok(value: str | None) -> bool:
+    """A usable public host: non-empty, no whitespace anywhere (no padding, no blanks)."""
+    return bool(value) and not any(c.isspace() for c in value)
+
+
+def _deny():
+    """The one denial: fixed body, no detail (the marker header is added by `_harden`)."""
+    return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
+
+
 def _harden(response):
     for k, v in SECURITY_HEADERS.items():
         response.headers[k] = v
+    response.headers[MARKER_HEADER] = "1"
     return response
 
 
@@ -135,7 +207,25 @@ def create_app(
     refresh_run: Callable[[], int] | None = None,
     summary_run: Callable[[str], int] | None = None,
     allow_headerless_posts: bool = False,
+    context_http: httpx.Client | None = None,
+    context_key=RESOLVE_KEY,
+    context_key_resolver: Callable[[], object] | None = None,
+    context_budget_s: float = CONTEXT_BUDGET_S,
+    access_certs: access_mod.CertSource | None = None,
+    access_clock: Callable[[], datetime] = utcnow,
 ) -> FastAPI:
+    access = cfg.web.access
+    certs = None
+    if deployed:
+        if access is None:  # fail closed: never trust identity headers without a token check
+            raise ValueError("deployed mode needs [web.access]")
+        if not public_host_ok(cfg.web.public_host):  # the Host check needs a clean one
+            raise ValueError("deployed mode needs web.public_host")
+        certs = (
+            access_certs
+            if access_certs is not None
+            else access_mod.default_cert_source(access.team_domain)
+        )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cfg = cfg
     app.state.conn_factory = conn_factory
@@ -169,22 +259,43 @@ def create_app(
         nav_twins=lambda: nav_twins(cfg),
         twin_slot=lambda key: twin_slot(cfg, key),
         brady_legend=BRADY_LEGEND,
-        show_drive_weather=SHOW_DRIVE_WEATHER,
+        context_enabled=cfg.context is not None,
         refresh_info=lambda: _refresh_info(runner.status()),
         summary_info=lambda key: _refresh_info(summary_runners[key].status()),
     )
     app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
 
+    async def _verified_email(headers) -> str | None:
+        """The verified Access email claim, or None. Never logs or echoes anything."""
+        tokens = header_values(headers, access_mod.TOKEN_HEADER)
+        if len(tokens) != 1:
+            return None
+        try:
+            return await asyncio.to_thread(
+                access_mod.verify_access_jwt, tokens[0], access, certs, access_clock()
+            )
+        except Exception:  # noqa: BLE001 - AccessDenied or anything else: fail closed
+            return None
+
     @app.middleware("http")
     async def identity_middleware(request: Request, call_next):
-        identity = resolve_identity(request.headers, cfg.web, deployed)
+        if deployed:
+            if not host_allowed(request.headers, cfg.web.public_host):
+                return _deny()
+        elif not local_request_ok(request.headers):
+            return _deny()  # tunnel traffic never reaches the dev user
+        is_open = request.url.path in OPEN_PATHS
+        verified = None
+        if deployed and not is_open:  # /healthz stays open: no token work, no cert fetch
+            verified = await _verified_email(request.headers)
+        identity = resolve_identity(request.headers, cfg.web, deployed, verified)
         request.state.identity = identity
-        if identity is None and request.url.path not in OPEN_PATHS:
-            return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
+        if identity is None and not is_open:
+            return _deny()
         if request.method not in SAFE_METHODS and not same_origin_ok(
             request.headers, allow_headerless_posts
         ):
-            return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
+            return _deny()
         try:
             response = await call_next(request)
         except Exception:  # noqa: BLE001 - answer generically, never echo details
@@ -225,6 +336,61 @@ def create_app(
                 "followup_target": first.key if first else None,
                 "status": vm,
                 "nav_current": "overview",
+            },
+        )
+
+    ctx_state: dict = {}
+    ctx_lock = threading.Lock()
+
+    def _context_deps():
+        """(http client, key), built together under a lock. If resolving the key raises,
+        nothing is stored, so the next request retries instead of caching a half state."""
+        with ctx_lock:
+            if "deps" not in ctx_state:
+                key = (
+                    (context_key_resolver or resolve_google_key)()
+                    if context_key is RESOLVE_KEY
+                    else context_key
+                )
+                http = context_http or httpx.Client(
+                    timeout=CONTEXT_HTTP_TIMEOUT_S, follow_redirects=False
+                )
+                ctx_state["deps"] = (http, key)
+            return ctx_state["deps"]
+
+    def _context_refresh() -> None:
+        """Runs in a worker thread with its own connection: fetch whatever is due."""
+        http, key = _context_deps()
+        conn = conn_factory()
+        try:
+            refresh_context(conn, cfg, http, key, clock())
+        finally:
+            conn.close()
+
+    @app.get("/context", response_class=HTMLResponse)
+    async def context(request: Request, poll: int = 0):
+        # Identity is checked by the middleware. This route never takes the sync lock.
+        if cfg.context is None:
+            return Response(status_code=204)
+        with contextlib.suppress(Exception):  # timeout or failure: show what the cache holds
+            await asyncio.wait_for(asyncio.to_thread(_context_refresh), context_budget_s)
+        conn = conn_factory()
+        try:
+            vm = build_context(conn, cfg, clock())
+        finally:
+            conn.close()
+        poll = max(0, min(poll, CONTEXT_MAX_POLLS))
+        loading = vm.loading and poll < CONTEXT_MAX_POLLS  # then fall back to the calm line
+        return templates.TemplateResponse(
+            request,
+            "_context.html",
+            {
+                "ctx": vm,
+                "loading": loading,
+                "next_poll": poll + 1,
+                "unavailable": CONTEXT_UNAVAILABLE,
+                "drive_unavailable": DRIVE_UNAVAILABLE,
+                "weather_unavailable": WEATHER_UNAVAILABLE,
             },
         )
 

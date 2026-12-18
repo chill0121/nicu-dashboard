@@ -53,6 +53,22 @@ def _load(path: Path) -> dict:
         return tomllib.load(f)
 
 
+COORD_LABEL_RE = re.compile(r"(?:^|[._])(?:lat|lon|lng|latitude|longitude)$", re.IGNORECASE)
+
+
+def _float_forms(label: str, v: float) -> list[str]:
+    """Text forms of a sensitive float: coordinates (by key name) and any float with 3 or more
+    decimals. The truncated 3-decimal form also catches rounded copies."""
+    text = repr(v)
+    decimals = len(text.split(".")[1]) if "." in text and "e" not in text.lower() else 0
+    if not (COORD_LABEL_RE.search(label) or decimals >= 3):
+        return []
+    forms = [text]
+    if decimals > 3:
+        forms.append(text[: text.index(".") + 4])
+    return forms
+
+
 def config_values(paths: list[Path], example: Path | None = None) -> dict[str, str]:
     """Map sensitive config values to key labels, skipping public placeholders."""
     placeholders = {}
@@ -67,6 +83,10 @@ def config_values(paths: list[Path], example: Path | None = None) -> dict[str, s
                 text = v.isoformat()
             elif isinstance(v, str) and len(v) >= 2:
                 text = v
+            elif isinstance(v, float):  # bool is not a float; coordinates are floats
+                for text in _float_forms(label, v):
+                    values[text] = label
+                continue
             else:
                 continue
             values[text] = label
@@ -92,6 +112,24 @@ def find_violations(files: dict[str, str], values: dict[str, str]) -> list[Viola
         if ADDRESS_RE.search(text):
             found.append(Violation(path, "street address"))
     return found
+
+
+TREE_DIRS = ("src", "tests", "docs", "scripts")
+TREE_SUFFIXES = {".py", ".md", ".html", ".css", ".js", ".toml", ".yml"}
+
+
+def tree_files(root: Path = ROOT) -> dict[str, str]:
+    """{path: text} for the whole-tree scan: the source folders plus the repo-root example
+    files (`config.example.toml` and any other root `*.example.*`)."""
+    files = {}
+    for d in TREE_DIRS:
+        for f in (root / d).rglob("*"):
+            if f.is_file() and f.suffix in TREE_SUFFIXES:
+                files[str(f)] = f.read_text(errors="ignore")
+    for f in root.glob("*.example.*"):
+        if f.is_file():
+            files[str(f)] = f.read_text(errors="ignore")
+    return files
 
 
 def staged_files() -> dict[str, str]:

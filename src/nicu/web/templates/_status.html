@@ -26,12 +26,14 @@
   <p class="status-note">The numbers below may be out of date.
     {% if is_parent %}Try Refresh, or ask the care team.{% else %}Ask a parent to refresh.{% endif %}</p>
   {% endif %}
+  {% if status.key_missing and r.state != "running" %}
+  <p class="status-note">{% if is_parent %}The last update could not read new notes: the Anthropic key is missing or unreadable. On the host computer, check the key stored for <code>nicu</code>.{% else %}Newer notes have not been read yet.{% endif %}</p>
+  {% endif %}
   {% if r.locked and r.state != "running" %}
   <p class="status-note">A scheduled update is running.</p>
   {% endif %}
   {% if refresh_notice %}
   <p class="status-note">{{ refresh_notice }}</p>
   {% endif %}
-  {% if show_drive_weather %}<p class="status-aux">Drive time and weather: not set up yet</p>{% endif %}
 </section>
 {% endif %}

@@ -205,7 +205,7 @@ def test_visits_and_notable_show_absolute_time(empty):
 
 def test_updated_shows_relative_and_absolute(empty):
     conn, cfg = empty
-    r = runs.start_run(conn, "manual", NOW - timedelta(hours=50))
+    r = runs.start_run(conn, "pipeline", NOW - timedelta(hours=50))
     runs.record_patient_result(conn, r, "twin_a", runs.PatientResult(status="ok"))
     runs.finish_run(conn, r, NOW - timedelta(hours=50))
     vm = build_overview(conn, cfg, NOW)
@@ -256,10 +256,10 @@ def test_visits_row_lists_every_entry_when_opened(empty):
 # 10: failed status -----------------------------------------------------------------------------------
 def _fail(conn, with_success=True):
     if with_success:
-        ok = runs.start_run(conn, "manual", NOW - timedelta(hours=30))
+        ok = runs.start_run(conn, "pipeline", NOW - timedelta(hours=30))
         runs.record_patient_result(conn, ok, "twin_a", runs.PatientResult(status="ok"))
         runs.finish_run(conn, ok, NOW - timedelta(hours=30))
-    bad = runs.start_run(conn, "manual", NOW - timedelta(hours=1))
+    bad = runs.start_run(conn, "pipeline", NOW - timedelta(hours=1))
     runs.record_patient_result(conn, bad, "twin_a", runs.PatientResult(status="error"))
     runs.finish_run(conn, bad, NOW - timedelta(hours=1))
 

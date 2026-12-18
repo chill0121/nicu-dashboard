@@ -1,0 +1,31 @@
+<section id="context" class="section context subj-context" aria-labelledby="h-context"
+  {%- if loading %} aria-busy="true" hx-get="/context?poll={{ next_poll }}" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}>
+  <h2 id="h-context">Getting there</h2>
+  {% if loading %}
+  <p class="muted">Loading drive time and weather&hellip;</p>
+  {% elif not ctx.available %}
+  <p class="muted">{{ unavailable }}</p>
+  {% else %}
+  {% if ctx.drive_out_text or ctx.drive_back_text %}
+  <dl class="context-drive">
+    <div><dt>To the hospital</dt><dd>{% if ctx.drive_out_text %}{{ ctx.drive_out_text }}{% else %}<span class="muted">not available right now</span>{% endif %}</dd></div>
+    <div><dt>Back home</dt><dd>{% if ctx.drive_back_text %}{{ ctx.drive_back_text }}{% else %}<span class="muted">not available right now</span>{% endif %}</dd></div>
+  </dl>
+  {% else %}
+  <p class="muted">{{ drive_unavailable }}</p>
+  {% endif %}
+  {% if ctx.weather_now_text %}
+  <p class="context-now">{{ ctx.weather_now_text }}</p>
+  {% if ctx.hours %}
+  <ol class="context-hours" aria-label="Next hours">
+    {% for h in ctx.hours %}
+    <li class="hour"><span class="hour-time">{{ h.time_text }}</span> <span class="hour-temp">{{ h.temp_text }}</span> <span class="hour-short">{{ h.short_text }}</span>{% if h.precip_text %} <span class="hour-precip">{{ h.precip_text }}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% else %}
+  <p class="muted">{{ weather_unavailable }}</p>
+  {% endif %}
+  {% if ctx.stale %}<p class="muted context-asof">Latest values we have, {{ ctx.as_of_text }}.</p>{% endif %}
+  {% endif %}
+</section>

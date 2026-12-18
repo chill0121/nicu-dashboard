@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from nicu.config import AiConfig, Config, FhirConfig, UserConfig, WebConfig
 from nicu.web.app import create_app
 from nicu.web.auth import HEADER
+from tests.web.access_keys import ACCESS, as_user
 
 NOW = datetime(2026, 2, 1, 12, tzinfo=UTC)
 
@@ -24,6 +25,8 @@ def make_cfg(dev_user=None):
                 "f@example.com": UserConfig("Family 1", "family"),
             },
             dev_user=dev_user,
+            access=ACCESS,  # synthetic team and audience; tokens signed in tests
+            public_host="testserver",  # TestClient's default Host (deployed needs one)
         ),
     )
 
@@ -37,7 +40,8 @@ def client(deployed=True, dev_user=None):
         allow_headerless_posts=True,
         refresh_run=lambda: 0,  # never the real pipeline
     )
-    return TestClient(app)
+    # Local mode answers loopback requests only.
+    return TestClient(app) if deployed else TestClient(app, base_url="http://127.0.0.1:8000")
 
 
 def test_healthz_open():
@@ -52,7 +56,7 @@ def test_pages_403_without_identity(path):
 
 @pytest.mark.parametrize("path", ["/"])
 def test_pages_200_with_identity(path):
-    assert client().get(path, headers={HEADER: "f@example.com"}).status_code == 200
+    assert client().get(path, headers=as_user("f@example.com")).status_code == 200
 
 
 def test_unknown_email_403_generic_body():
@@ -69,8 +73,8 @@ def test_unknown_route_also_403_without_identity():
 
 def test_refresh_parent_ok_family_403():
     c = client()
-    assert c.post("/refresh", headers={HEADER: "p@example.com"}).status_code == 200
-    assert c.post("/refresh", headers={HEADER: "f@example.com"}).status_code == 403
+    assert c.post("/refresh", headers=as_user("p@example.com")).status_code == 200
+    assert c.post("/refresh", headers=as_user("f@example.com")).status_code == 403
 
 
 def test_dev_user_locally():
@@ -80,5 +84,5 @@ def test_dev_user_locally():
 
 def test_identity_resolved_once_on_state():
     c = client()
-    r = c.get("/", headers={HEADER: "p@example.com"})
+    r = c.get("/", headers=as_user("p@example.com"))
     assert "Parent 1" in r.text

@@ -253,7 +253,7 @@ def test_run_status_texts(tmp_path):
     conn = connect(tmp_path)
     cfg = make_cfg(patients())
     ok_start = NOW - timedelta(hours=5)
-    rid = runs.start_run(conn, "cron", ok_start)
+    rid = runs.start_run(conn, "pipeline", ok_start)
     runs.record_patient_result(conn, rid, "twin_a", runs.PatientResult("ok"))
     runs.finish_run(conn, rid, ok_start + timedelta(minutes=2))
     vm = build_overview(conn, cfg, NOW)

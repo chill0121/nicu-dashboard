@@ -50,6 +50,7 @@ def test_app_starts_on_synthetic_config(tmp_path):
     load_synthetic(connect(tmp_path), stay, datetime(2026, 1, 1, tzinfo=UTC))
     cfg = load_config(write_synthetic_config(tmp_path, stay))
     app = create_app(cfg, conn_factory=lambda: connect(cfg.data_dir))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")  # local mode: loopback only
     assert client.get("/healthz").status_code == 200
-    assert client.get("/healthz", headers={HEADER: "parent1@example.com"}).status_code == 200
+    # A Cloudflare header means tunnel traffic: local mode refuses it (Task 7 review I1).
+    assert client.get("/healthz", headers={HEADER: "parent1@example.com"}).status_code == 403

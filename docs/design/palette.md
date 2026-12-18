@@ -33,6 +33,7 @@ Contrast is the WCAG ratio and colour distance is CIELAB dE76, both computed by 
 | `--subject-feeds` | `#ffe9aa` | `#5b3d0a` | Subject: Feeds | feeds heading mark, intake strip, chip | 14.1 surface / 12.5 raised | 9.9 surface / 8.4 raised |
 | `--subject-labs` | `#89ddff` | `#0a6b8a` | Subject: Labs | labs heading mark, lab sparklines, chip | 11.2 surface / 9.9 raised | 6.0 surface / 5.1 raised |
 | `--subject-notes` | `#b3a99a` | `#7a6652` | Subject: Notes (taupe) | notes heading mark, chip | 7.3 surface / 6.5 raised | 5.5 surface / 4.6 raised |
+| `--subject-context` | `#896ef7` | `#4a2bd0` | Subject: Getting there (indigo) | drive and weather heading mark (a UI part, 3:1) | 4.6 surface / 4.0 raised | 8.2 surface / 7.0 raised |
 | `--nav-home` | `#c9cde4` | `#3d4260` | Overview item accent | Overview nav item | 10.8 surface / 9.5 raised | 9.8 surface / 8.3 raised |
 | `--focus-on-fill` | `#0f111a` | `#ffffff` | Focus ring on a filled nav item | ring inside the current nav item | 7.2 on twin-a / 5.3 on twin-b / 12.0 on nav-home | 6.7 on twin-a / 6.4 on twin-b / 9.8 on nav-home |
 
@@ -49,6 +50,7 @@ Contrast is the WCAG ratio and colour distance is CIELAB dE76, both computed by 
 | `--subject-feeds` | 15.7 | 9.9 |
 | `--subject-labs` | 12.4 | 6.0 |
 | `--subject-notes` | 8.1 | 5.5 |
+| `--subject-context` | 6.1 | 8.2 |
 | `--subject-summary` | 17.1 | 17.0 |
 | `--color-alert` | 6.6 | 5.9 |
 | `--color-critical` | 6.8 | 6.5 |
@@ -121,3 +123,9 @@ Remaining weak pairs: Twin B text vs Labs cyan (dE 16 to 22; they are labelled a
 - Section rules and tile rules use `--color-border-strong` at 2 px (3.7:1 and up against the page in both themes); row hairlines stay 1 px `--color-border`. Same tokens, same meanings.
 - Twin B (and any even slot) is told apart from Twin A by a dashed line as well as marker shape, because the two twin line colours have nearly equal luminance. Colour still only means twin identity.
 - New non-colour token: `--font-size-primary` (1.75rem) for the Summary heading.
+
+## Plan 4: Getting there strip (new token)
+- `--subject-context` (dark `#896ef7`, light `#4a2bd0`) marks the drive-time and weather section on the overview and detail pages: indigo, one meaning, used only for that heading mark (a low dome shape, so it is not colour alone). Section text stays `--color-text` and `--color-muted`.
+- Why indigo: every other hue is taken (orange, pink, lime, yellow or brown, sky blue, taupe, purple and teal twins, link blue, red). A search over hue, lightness and saturation kept only values with AA contrast on the page and surface and picked the one farthest from all existing tokens under normal vision, protanopia and deuteranopia.
+- Colour-blind check (dE76, normal / protan / deutan; 15 or more is easy to tell apart). Nearest neighbour is `--twin-a`: dark 23 / 19 / 26, light 30 / 24 / 34. Others: vs `--twin-b` 89 / 61 / 53 dark, 106 / 72 / 70 light; vs `--color-primary` 62 / 42 / 35 dark, 68 / 43 / 42 light; vs `--subject-labs` 78 / 56 / 48 dark, 90 / 57 / 56 light; vs `--subject-brady` 68 / 47 / 71 dark, 86 / 68 / 94 light. Pairs are in `scripts/palette_check.py`; `--verify` gates contrast as a UI part, 3:1 on the page and surface (dark 4.6 on the surface, 5.1 on the page, 4.0 on raised; light 8.2, 7.4, 7.0). It is a mark, never text, so it is not held to the 4.5:1 text rule; a lighter indigo that met 4.5 on raised came within 12 dE of the Twin A purple, which mattered more.
+- Stale values add a muted line ("as of 7:15 AM"); no new colour for staleness.

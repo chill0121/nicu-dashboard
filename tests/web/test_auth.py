@@ -14,16 +14,16 @@ WEB = WebConfig(
 
 
 def test_deployed_uses_header_case_insensitive():
-    ident = resolve_identity({HEADER: "F@Example.COM"}, WEB, deployed=True)
+    ident = resolve_identity({HEADER: "F@Example.COM"}, WEB, deployed=True, verified_email="f@example.com")
     assert ident == Identity("f@example.com", "Family 1", "family")
 
 
 def test_header_name_case_insensitive_mapping():
-    assert resolve_identity({HEADER.lower(): "p@example.com"}, WEB, True) is not None
+    assert resolve_identity({HEADER.lower(): "p@example.com"}, WEB, True, "p@example.com") is not None
 
 
 def test_unknown_email_none():
-    assert resolve_identity({HEADER: "z@example.com"}, WEB, True) is None
+    assert resolve_identity({HEADER: "z@example.com"}, WEB, True, "z@example.com") is None
 
 
 def test_missing_header_deployed_none():

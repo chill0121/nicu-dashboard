@@ -177,7 +177,8 @@ def test_ai_max_usd_must_be_finite_and_positive(tmp_path, usd):
 def test_example_with_ai_block_uncommented_parses():
     lines = EXAMPLE.read_text().splitlines()
     start = lines.index("# [ai]")
-    for i in range(start, len(lines)):
+    end = lines.index("", start)  # the [ai] block ends at the first blank line
+    for i in range(start, end):
         lines[i] = lines[i].removeprefix("# ")
     import tempfile
 

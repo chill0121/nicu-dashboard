@@ -1,0 +1,7 @@
+{% if context_enabled %}
+<section id="context" class="section context subj-context" aria-labelledby="h-context" aria-busy="true"
+  hx-get="/context" hx-trigger="load" hx-swap="outerHTML">
+  <h2 id="h-context">Getting there</h2>
+  <p class="muted">Checking drive time and weather.</p>
+</section>
+{% endif %}

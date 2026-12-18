@@ -35,9 +35,43 @@ birth_date = 2026-01-01
 ga_weeks = 32
 ga_days = 0
 
-# Optional note-extraction limits (defaults shown).
+# --- Optional sections (uncomment to use) ---
+
+# Note-extraction limits and daily summary settings (defaults shown).
 # [ai]
 # model = "claude-sonnet-5-5"
 # max_notes_per_run = 60
 # max_usd_per_run = 2.0
 # max_workers = 4
+# summary_model = "claude-sonnet-5-5"
+# summary_max_usd_per_run = 1.0
+# summary_recent_days = 3
+
+# Web dashboard. Users are keyed by lowercase email; role is "parent" or "family".
+# [web]
+# dev_user = "parent@example.com"
+# refresh_cooldown_s = 300
+# Public hostname served through the tunnel.
+# public_host = "dashboard.example.com"
+
+# [web.users]
+# "parent@example.com" = { name = "Parent 1", role = "parent" }
+# "family@example.com" = { name = "Family 1", role = "family" }
+
+# Cloudflare Access: team_domain is a bare host (no scheme or path), audience is the app AUD tag.
+# [web.access]
+# team_domain = "team.example.cloudflareaccess.com"
+# audience = "your-access-audience-tag"
+
+# Travel and weather context. Addresses and coordinates stay in this file only.
+# [context]
+# home_address = "your home address, city"
+# hospital_address = "the hospital address, city"
+# hospital_lat = 12.34
+# hospital_lon = -56.78
+# cache_minutes = 15
+
+# Background service (launchd agents).
+# [service]
+# label_prefix = "nicu-dashboard"
+# hourly_summary_until = "22:30"

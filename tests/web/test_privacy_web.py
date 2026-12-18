@@ -33,7 +33,7 @@ def sentinel_cfg(cfg):
         "p@example.com": UserConfig(NAME_SENTINEL, "parent"),
         "f@example.com": UserConfig("Family Sentinel Qqq", "family"),
     }
-    return dataclasses.replace(cfg, web=WebConfig(users=users))
+    return dataclasses.replace(cfg, web=WebConfig(users=users, access=cfg.web.access, public_host=cfg.web.public_host))
 
 
 def seed(conn):
@@ -158,7 +158,11 @@ def hostile_client(db, monkeypatch):
     cfg = dataclasses.replace(
         cfg,
         patients=tuple(dataclasses.replace(p, label=HOSTILE) for p in cfg.patients),
-        web=WebConfig(users={"p@example.com": UserConfig(HOSTILE, "parent")}),
+        web=WebConfig(
+            users={"p@example.com": UserConfig(HOSTILE, "parent")},
+            access=cfg.web.access,
+            public_host=cfg.web.public_host,
+        ),
     )
     path = conn.execute("PRAGMA database_list").fetchone()["file"]
     app = create_app(

@@ -49,6 +49,9 @@ mkcert -cert-file "<data_dir>/tls/localhost.pem" -key-file "<data_dir>/tls/local
 
 Then set `redirect_uri = "https://localhost:8765/callback"`, `tls_cert` and `tls_key` (paths to the two files, `~` allowed) under `[fhir]` in the real config. The key file stays outside the repo; never commit it.
 
+## Running it as a service
+`.venv/bin/nicu service install|status|logs|uninstall` manages the launchd agents (web, scheduled pipeline, daily summary and optionally the tunnel). Setup steps are in `docs/deploy/cloudflare.md` and `docs/review/parent-review-2.md`. The agents run only while you are logged in and the Mac is awake.
+
 ## Sandbox vs real configs
 
 Use the Epic sandbox (`https://fhir.epic.com/interconnect-fhir-oauth/api/FHIR/R4/`) with a separate config so test data never mixes with real data:

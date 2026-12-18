@@ -2,6 +2,7 @@
 
 import math
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date
@@ -68,11 +69,46 @@ class UserConfig:
     role: Literal["parent", "family"]
 
 
+ACCESS_DOMAIN_SUFFIX = ".cloudflareaccess.com"
+_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+_LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_HHMM_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+MIN_CACHE_MINUTES = 1
+MAX_CACHE_MINUTES = 240
+
+
+@dataclass(frozen=True)
+class AccessConfig:
+    """Cloudflare Access verification settings, read from [web.access]."""
+
+    team_domain: str  # bare host ending .cloudflareaccess.com
+    audience: str
+
+
 @dataclass(frozen=True)
 class WebConfig:
     users: dict[str, UserConfig] = field(default_factory=dict)  # lowercase email -> user
     dev_user: str | None = None
     refresh_cooldown_s: int = 300
+    public_host: str | None = None
+    access: AccessConfig | None = None
+
+
+@dataclass(frozen=True)
+class ContextConfig:
+    """Travel and weather context. Addresses never appear in repr or errors."""
+
+    home_address: str = field(repr=False)
+    hospital_address: str = field(repr=False)
+    hospital_lat: float = field(repr=False)
+    hospital_lon: float = field(repr=False)
+    cache_minutes: int = 15
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    label_prefix: str = "nicu-dashboard"
+    hourly_summary_until: str = "22:30"
 
 
 @dataclass(frozen=True)
@@ -85,6 +121,8 @@ class Config:
     ai: AiConfig = AiConfig()
     summary: SummaryConfig = SummaryConfig()
     web: WebConfig = WebConfig()
+    context: ContextConfig | None = None
+    service: ServiceConfig = ServiceConfig()
 
 
 def _get(table: dict, name: str, typ: type, where: str):
@@ -195,11 +233,98 @@ def _parse_web(raw: dict) -> WebConfig:
     )
     if cooldown < 0:
         raise ConfigError("config key web.refresh_cooldown_s must not be negative")
+    public_host = None
+    if "public_host" in table:
+        public_host = _get(table, "public_host", str, "web").strip()
+        if not public_host:
+            raise ConfigError("config key web.public_host must not be empty")
     return WebConfig(
         users=users,
         dev_user=dev.strip().lower() if dev is not None else None,
         refresh_cooldown_s=cooldown,
+        public_host=public_host,
+        access=_parse_access(table),
     )
+
+
+def _parse_access(web: dict) -> AccessConfig | None:
+    table = web.get("access")
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        raise ConfigError("config section web.access must be a table")
+    domain = _get(table, "team_domain", str, "web.access").strip().lower()
+    label = domain[: -len(ACCESS_DOMAIN_SUFFIX)] if domain.endswith(ACCESS_DOMAIN_SUFFIX) else ""
+    if not label or not _HOST_RE.fullmatch(label):
+        raise ConfigError(
+            "config key web.access.team_domain must be a bare host ending "
+            + ACCESS_DOMAIN_SUFFIX
+        )
+    audience = _get(table, "audience", str, "web.access").strip()
+    if not audience:
+        raise ConfigError("config key web.access.audience must not be empty")
+    return AccessConfig(team_domain=domain, audience=audience)
+
+
+def _parse_context(raw: dict) -> ContextConfig | None:
+    if "context" not in raw:
+        return None
+    table = raw["context"]
+    if not isinstance(table, dict):
+        raise ConfigError("config section context must be a table")
+    addrs = {}
+    for name in ("home_address", "hospital_address"):
+        addrs[name] = _get(table, name, str, "context").strip()
+        if not addrs[name]:
+            raise ConfigError(f"config key context.{name} must not be empty")
+    coords = {}
+    for name, limit in (("hospital_lat", 90), ("hospital_lon", 180)):
+        if name not in table:
+            raise ConfigError(f"missing config key: context.{name}")
+        val = table[name]
+        if isinstance(val, bool) or not isinstance(val, int | float):
+            raise ConfigError(f"config key context.{name} must be a number")
+        if not math.isfinite(val) or not -limit <= val <= limit:
+            raise ConfigError(f"config key context.{name} must be between -{limit} and {limit}")
+        coords[name] = float(val)
+    minutes = (
+        _get(table, "cache_minutes", int, "context")
+        if "cache_minutes" in table
+        else ContextConfig.cache_minutes
+    )
+    if not MIN_CACHE_MINUTES <= minutes <= MAX_CACHE_MINUTES:
+        raise ConfigError(
+            f"config key context.cache_minutes must be between "
+            f"{MIN_CACHE_MINUTES} and {MAX_CACHE_MINUTES}"
+        )
+    return ContextConfig(
+        home_address=addrs["home_address"],
+        hospital_address=addrs["hospital_address"],
+        hospital_lat=coords["hospital_lat"],
+        hospital_lon=coords["hospital_lon"],
+        cache_minutes=minutes,
+    )
+
+
+def _parse_service(raw: dict) -> ServiceConfig:
+    table = raw.get("service", {})
+    if not isinstance(table, dict):
+        raise ConfigError("config section service must be a table")
+    d = ServiceConfig()
+    prefix = _get(table, "label_prefix", str, "service") if "label_prefix" in table else d.label_prefix
+    if not _LABEL_RE.fullmatch(prefix):
+        raise ConfigError(
+            "config key service.label_prefix must be letters, digits, '.', '_' or '-' "
+            "and not start with a symbol"
+        )
+    until = (
+        _get(table, "hourly_summary_until", str, "service")
+        if "hourly_summary_until" in table
+        else d.hourly_summary_until
+    )
+    if not _HHMM_RE.fullmatch(until):
+        raise ConfigError("config key service.hourly_summary_until must be HH:MM (24-hour)")
+    return ServiceConfig(label_prefix=prefix, hourly_summary_until=until)
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -279,4 +404,6 @@ def load_config(path: Path | None = None) -> Config:
         ai=_parse_ai(raw),
         summary=_parse_summary(raw),
         web=_parse_web(raw),
+        context=_parse_context(raw),
+        service=_parse_service(raw),
     )

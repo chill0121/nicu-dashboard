@@ -69,7 +69,7 @@ def add_notes(conn, n, key="twin_a"):
 def add_syncs(conn):
     for start, end in ((NOW - timedelta(hours=10), NOW - timedelta(hours=9)),
                        (NOW - timedelta(hours=4), NOW - timedelta(hours=3))):  # fmt: skip
-        rid = runs.start_run(conn, "cron", start)
+        rid = runs.start_run(conn, "pipeline", start)
         runs.record_patient_result(conn, rid, "twin_a", runs.PatientResult("ok"))
         runs.finish_run(conn, rid, end)
 
@@ -366,19 +366,15 @@ def test_no_idfs_explainer_on_detail(empty):
 def test_drive_weather_placeholder_hidden_and_refresh_inline(db):
     conn, cfg = db
     html = get(conn, cfg, "/patient/twin_a").text
-    assert "Drive time and weather" not in html
+    assert "Drive time and weather" not in html  # no context config: nothing about it
     assert re.search(r'<div class="status-row">.*?Updated.*?<form.*?</div>', html, re.DOTALL)
-    from nicu.web import views
-
-    assert views.SHOW_DRIVE_WEATHER is False
-
 
 def test_failed_state_shows_relative_time(empty):
     conn, cfg = empty
-    ok = runs.start_run(conn, "manual", NOW - timedelta(hours=30))
+    ok = runs.start_run(conn, "pipeline", NOW - timedelta(hours=30))
     runs.record_patient_result(conn, ok, "twin_a", runs.PatientResult("ok"))
     runs.finish_run(conn, ok, NOW - timedelta(hours=30))
-    bad = runs.start_run(conn, "manual", NOW - timedelta(hours=1))
+    bad = runs.start_run(conn, "pipeline", NOW - timedelta(hours=1))
     runs.record_patient_result(conn, bad, "twin_a", runs.PatientResult("failed"))
     runs.finish_run(conn, bad, NOW - timedelta(hours=1))
     t = text_of(get(conn, cfg, "/").text)

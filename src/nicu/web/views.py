@@ -20,6 +20,7 @@ from nicu.derive.growth import Point, daily_points, growth
 from nicu.derive.timeutil import local_day
 from nicu.derive.timeutil import today as local_today
 from nicu.derive.visits import NAIVE_NOW, aware_utc, last_seen
+from nicu.schedule import NOTICE_NO_KEY, has_notice, needs_login
 from nicu.summary import store as summary_store
 
 NOT_STATED = "not stated"
@@ -30,8 +31,6 @@ NEW_RESULTS_WINDOW = timedelta(hours=24)  # fallback when fewer than two syncs e
 PREVIEW_CHARS = 200
 QUOTE_CHARS = 140
 NOTES_SHOWN = 6  # newest notes listed before the "Show older notes" fold
-# Plan 4 turns this on when the drive-time and weather block exists.
-SHOW_DRIVE_WEATHER = False
 LAB_TREND_POINTS = 6
 LAB_FLAG_TEXT = {
     "H": "high",
@@ -165,6 +164,9 @@ class StatusVM:
     last_run_ok: bool
     last_success_text: str | None
     run_state: str = RUN_NONE  # none: no finished run; ok; failed
+    login_needed: tuple[str, ...] = ()  # labels of patients whose latest sync result is auth_expired
+    login_keys: tuple[str, ...] = ()  # their config keys, for the parent's command line
+    key_missing: bool = False  # the last scheduled run could not read notes: no usable API key
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,9 @@ class OverviewVM:
     cards: list[TwinCardVM]
     run_state: str = RUN_NONE
     pair: list[PairSeries] = field(default_factory=list)  # design round 6: weight, both twins
+    login_needed: tuple[str, ...] = ()
+    login_keys: tuple[str, ...] = ()
+    key_missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -376,7 +381,8 @@ def _run_status(
         "ORDER BY finished_at DESC, id DESC LIMIT 1"
     ).fetchone()
     ok = conn.execute(
-        "SELECT finished_at FROM sync_runs WHERE status='ok' AND finished_at IS NOT NULL "
+        "SELECT finished_at FROM sync_runs WHERE status='ok' AND trigger='pipeline' "
+        "AND finished_at IS NOT NULL "
         "ORDER BY finished_at DESC, id DESC LIMIT 1"
     ).fetchone()
     when = _parse(ok["finished_at"]) if ok else None
@@ -389,6 +395,17 @@ def _run_status(
     return updated, state == RUN_OK, success, state
 
 
+def login_needed(conn: sqlite3.Connection, cfg: Config) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(labels, keys) from the config of patients whose newest sync result is auth_expired."""
+    try:
+        waiting = [p for p in cfg.patients if needs_login(conn, p.key)]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return (), ()
+    return tuple(p.label for p in waiting), tuple(p.key for p in waiting)
+
+
 def build_status(conn: sqlite3.Connection, cfg: Config, now: datetime) -> StatusVM:
     """Sync status for any page."""
     now = aware_utc(now, NAIVE_NOW)
@@ -398,7 +415,8 @@ def build_status(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Status
         if "no such table" not in str(exc):
             raise
         return StatusVM(NEVER, False, None, RUN_NONE)
-    return StatusVM(updated, ok, success, state)
+    labels, keys = login_needed(conn, cfg)
+    return StatusVM(updated, ok, success, state, labels, keys, has_notice(conn, NOTICE_NO_KEY))
 
 
 def _age_texts(
@@ -837,6 +855,7 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
                 [d for d, _ in pts],
             )
         )
+    labels, keys = login_needed(conn, cfg)
     return OverviewVM(
         updated_at_text=updated,
         last_run_ok=ok,
@@ -845,6 +864,9 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
         cards=cards,
         run_state=state,
         pair=pair,
+        login_needed=labels,
+        login_keys=keys,
+        key_missing=has_notice(conn, NOTICE_NO_KEY),
     )
 
 
@@ -1265,4 +1287,107 @@ def build_summary(
         none_yet=False,
         last_attempt_failed=failed,
         folded=SUMMARY_FOLDED,
+    )
+
+
+# --- "Getting there" strip (Plan 4) -------------------------------------------------------
+CONTEXT_UNAVAILABLE = "Drive time and weather are not available right now."
+DRIVE_UNAVAILABLE = "Drive time is not available right now."
+WEATHER_UNAVAILABLE = "Weather is not available right now."
+
+
+@dataclass(frozen=True)
+class HourVM:
+    time_text: str  # "8 AM"
+    temp_text: str  # "41°F"
+    short_text: str  # "Cloudy"
+    precip_text: str  # "20% precipitation", or ""
+
+
+@dataclass(frozen=True)
+class ContextVM:
+    drive_out_text: str = ""  # "22 min now, 18 min with no traffic", "" when unknown
+    drive_back_text: str = ""
+    weather_now_text: str = ""
+    hours: list[HourVM] = field(default_factory=list)
+    as_of_text: str = ""  # "as of 7:15 AM" when any shown value is not from the latest fetch
+    stale: bool = False
+    available: bool = False  # False: show the one calm line
+    loading: bool = False  # another request is fetching right now and nothing is cached yet
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _as_of(payload: dict, row_at: datetime) -> datetime:
+    try:
+        return _utc(datetime.fromisoformat(str(payload["as_of"])))
+    except (KeyError, ValueError):
+        return _utc(row_at)
+
+
+def _drive_text(row) -> str:
+    if row is None:
+        return ""
+    p = row.payload
+    try:
+        return f"{int(p['minutes_now'])} min now, {int(p['minutes_free'])} min with no traffic"
+    except (KeyError, TypeError, ValueError):
+        return ""
+
+
+def _hour_vm(h: dict, tz: str) -> HourVM:
+    when = datetime.fromisoformat(str(h["start_local"])).astimezone(ZoneInfo(tz))
+    pct = h.get("precip_pct")
+    return HourVM(
+        time_text=f"{when:%-I %p}",
+        temp_text=f"{int(h['temp_f'])}°F",
+        short_text=str(h["short"]),
+        precip_text="" if pct is None else f"{int(pct)}% precipitation",
+    )
+
+
+def build_context(conn: sqlite3.Connection, cfg, now: datetime) -> ContextVM:
+    """The strip from the cache only: never fetches, never carries an address or coordinate."""
+    from nicu.context import cache
+
+    tz = cfg.timezone
+    try:
+        out, back, wx = (cache.get(conn, k) for k in ("drive_out", "drive_back", "weather"))
+    except sqlite3.Error:
+        return ContextVM()
+    drive_out, drive_back = _drive_text(out), _drive_text(back)
+    weather_now, hours = "", []
+    if wx is not None and wx.payload.get("now"):
+        try:
+            first = _hour_vm(wx.payload["now"], tz)
+            hours = [_hour_vm(h, tz) for h in wx.payload.get("next", [])]
+            weather_now = f"Now {first.temp_text}, {first.short_text}"
+            if first.precip_text:
+                weather_now += f", {first.precip_text}"
+        except (KeyError, TypeError, ValueError):
+            weather_now, hours = "", []
+    shown = [
+        (row, text)
+        for row, text in ((out, drive_out), (back, drive_back), (wx, weather_now))
+        if text
+    ]
+    if not shown:
+        pending = any(r is not None and r.status == "pending" for r in (out, back, wx))
+        return ContextVM(loading=pending)
+    stale_at = [_as_of(row.payload, row.fetched_at) for row, _ in shown if row.status != "ok"]
+    as_of_text = ""
+    if stale_at:
+        when = min(stale_at).astimezone(ZoneInfo(tz))
+        same_day = when.date() == _utc(now).astimezone(ZoneInfo(tz)).date()
+        as_of_text = f"as of {when:%-I:%M %p}" if same_day else f"as of {when:%a %-I:%M %p}"
+    return ContextVM(
+        drive_out_text=drive_out,
+        drive_back_text=drive_back,
+        weather_now_text=weather_now,
+        hours=hours,
+        as_of_text=as_of_text,
+        stale=bool(stale_at),
+        available=True,
     )

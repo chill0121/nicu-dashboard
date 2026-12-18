@@ -8,11 +8,13 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from nicu.derive import followups
-from nicu.web.app import create_app, same_origin_ok
+from nicu.web.access import TOKEN_HEADER
+from nicu.web.app import MARKER_HEADER, create_app, same_origin_ok
 from nicu.web.auth import HEADER
+from tests.web.access_keys import as_user, sign, tampered
 from tests.web.test_overview_page import FAMILY, NOW, PARENT, _open, db  # noqa: F401
 
-UNKNOWN = {HEADER: "nobody@example.com"}
+UNKNOWN = as_user("nobody@example.com")  # validly signed, but not in the config
 NONE: dict[str, str] = {}
 SAME = {"Origin": "http://testserver"}
 HX = {"HX-Request": "true"}
@@ -33,6 +35,7 @@ TABLE = {
     ("POST", "/patient/{key}/followup/{dedupe_key}/review"): (DENIED, DENIED, DENIED, 200),
     ("POST", "/refresh"): (DENIED, DENIED, DENIED, 200),
     ("GET", "/refresh/status"): (DENIED, DENIED, 200, 200),
+    ("GET", "/context"): (DENIED, DENIED, 204, 204),  # no context config here: 204, no fetch
     ("GET", "/static/{path:path}"): (DENIED, DENIED, 200, 200),  # the static mount
 }
 CALLS = []  # what the app was asked to run: nothing may run for a denied request
@@ -49,7 +52,8 @@ def make(conn, cfg, *, headerless=False, deployed=True, cfg_override=None):
         summary_run=lambda k: CALLS.append(("summary", k)) or 0,
         allow_headerless_posts=headerless,
     )
-    return TestClient(app), app
+    local = {} if deployed else {"base_url": "http://127.0.0.1:8000"}  # loopback only
+    return TestClient(app, **local), app
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +108,9 @@ def test_access_matrix(db, route, ident):
     assert r.status_code == TABLE[route][IDENTITIES.index(ident)]
     if r.status_code == 403:
         assert r.text in ("Not allowed.", '{"detail":"Not allowed"}')  # generic body
+    # every response that reached the app carries the marker, its 403s included, so
+    # check-deploy can tell "Access stopped it" from "the app answered"
+    assert r.headers[MARKER_HEADER] == "1"
 
 
 @pytest.mark.parametrize("ident", ("none", "unknown"))
@@ -312,3 +319,34 @@ def test_htmx_is_told_not_to_inject_style_or_eval(db):
     html = client.get("/", headers=PARENT).text
     assert 'name="htmx-config"' in html
     assert '"includeIndicatorStyles": false' in html and '"allowEval": false' in html
+
+
+# --- forged Access identities (Task 7): every route but /healthz denies, nothing runs ------
+
+FORGED = {
+    "header_only": {HEADER: "p@example.com"},
+    "token_only": {TOKEN_HEADER: sign("p@example.com")},
+    "claim_mismatch": as_user("p@example.com", sign("f@example.com")),
+    "tampered": as_user("p@example.com", tampered("f@example.com", "p@example.com")),
+    "wrong_aud": as_user("p@example.com", sign("p@example.com", aud="other-aud")),
+}
+
+
+@pytest.mark.parametrize("forged", sorted(FORGED))
+@pytest.mark.parametrize("route", sorted(TABLE))
+def test_forged_identity_matrix(db, route, forged):
+    conn, cfg = db
+    client, _ = make(conn, cfg, headerless=True)
+    method, pattern = route
+    r = client.request(
+        method,
+        concrete(conn, cfg, pattern),
+        headers={**FORGED[forged], **HX, **SAME},
+        follow_redirects=False,
+    )
+    if pattern == "/healthz":
+        assert r.status_code == 200
+        return
+    assert r.status_code == 403 and r.text == "Not allowed."
+    assert r.headers[MARKER_HEADER] == "1"
+    assert CALLS == []

@@ -50,7 +50,7 @@ def load_synthetic(conn: sqlite3.Connection, stay: SyntheticStay, now: datetime)
                 )
         add(rebuild_fact_tables(conn, key))
     # One successful sync run, so the invented UI shows a real "Updated" time.
-    run_id = start_run(conn, "synthetic", now)
+    run_id = start_run(conn, "pipeline", now)
     for key in stay.resources:
         record_patient_result(conn, run_id, key, PatientResult("ok"))
     finish_run(conn, run_id, now)

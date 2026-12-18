@@ -1,0 +1,9 @@
+{% if status and status.login_needed %}
+<section class="banner banner-alert login-notice" aria-label="Sign in needed">
+  <p class="login-notice-line"><span class="status-icon" aria-hidden="true">&#9888;</span> MyChart needs a new sign-in on the host computer. Data shown is from the last update.</p>
+  <p class="login-notice-who">Needs sign-in: {{ status.login_needed | join(", ") }}.</p>
+  {% if is_parent %}
+  <p class="login-notice-cmd">On the host computer, run{% for key in status.login_keys %} <code>nicu auth {{ key }}</code>{% if not loop.last %} and{% endif %}{% endfor %}.</p>
+  {% endif %}
+</section>
+{% endif %}

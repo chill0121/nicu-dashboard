@@ -1,6 +1,5 @@
 """Background refresh: one sync-and-extract run at a time, started from the web page."""
 
-import argparse
 import contextlib
 import io
 import logging
@@ -113,7 +112,7 @@ def default_run(cfg: Config) -> Callable[[], int]:
     def run() -> int:
         from nicu import cli  # late: avoids an import cycle and real work at import
 
-        args = argparse.Namespace(yes=True, skip_sync=False, skip_extract=False, max_notes=None)
+        args = cli._parser().parse_args(["pipeline", "--yes"])  # real parser: new flags can't break this
         with contextlib.redirect_stdout(io.StringIO()):
             return cli._cmd_pipeline(cfg, args)
 

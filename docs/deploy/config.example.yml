@@ -1,0 +1,17 @@
+# cloudflared ingress template. Copy to <data_dir>/cloudflared/config.yml (never into the repo)
+# and replace the placeholders. The tunnel id and credentials file come from `cloudflared tunnel create`
+# (run with the dedicated --origincert from cloudflare.md; the running tunnel needs only this file and the credentials file).
+tunnel: 00000000-0000-0000-0000-000000000000
+# Absolute path (no ~ or variables). Quote it if the data directory contains a space.
+credentials-file: <data_dir>/cloudflared/nicu-dashboard.json
+
+ingress:
+  - hostname: dashboard.example.com
+    service: http://127.0.0.1:8000
+    originRequest:
+      # The app checks that Host equals [web] public_host, so pass the public host through unchanged.
+      httpHostHeader: dashboard.example.com
+  # Every other hostname (www, random subdomains) gets a 404 from cloudflared. Access gates these
+  # names only if the Access application includes the wildcard hostname (see cloudflare.md);
+  # this 404 is the safety net behind it, and check-deploy fails if the gate is missing.
+  - service: http_status:404

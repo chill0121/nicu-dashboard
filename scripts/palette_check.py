@@ -32,7 +32,8 @@ TEXT_ON_SURFACES = (
     "subject-labs",
     "subject-notes",
 )
-UI_ON_SURFACES = ("color-border-strong", "color-outline", "twin-a", "twin-b")
+# subject-context is a heading mark (a UI part): 3:1, not the 4.5:1 of text.
+UI_ON_SURFACES = ("color-border-strong", "color-outline", "twin-a", "twin-b", "subject-context")
 # Pairs that must be told apart (they can sit next to each other or share a screen).
 PAIRS = (
     ("subject-summary", "twin-a"),
@@ -50,6 +51,13 @@ PAIRS = (
     ("subject-growth", "subject-labs"),
     ("subject-growth", "subject-feeds"),
     ("subject-feeds", "subject-notes"),
+    ("subject-context", "twin-a"),
+    ("subject-context", "twin-b"),
+    ("subject-context", "color-primary"),
+    ("subject-context", "subject-labs"),
+    ("subject-context", "subject-brady"),
+    ("subject-context", "subject-growth"),
+    ("subject-context", "subject-summary"),
 )
 # Filled pills (current twin, Overview): the focus ring is drawn in --focus-on-fill, inside the
 # fill, so it must reach 3:1 against each fill it sits on.
@@ -203,6 +211,11 @@ MEANINGS = {
     "subject-feeds": ("Subject: Feeds", "feeds heading mark, intake strip, chip", "text"),
     "subject-labs": ("Subject: Labs", "labs heading mark, lab sparklines, chip", "text"),
     "subject-notes": ("Subject: Notes (taupe)", "notes heading mark, chip", "text"),
+    "subject-context": (
+        "Subject: Getting there (indigo)",
+        "drive and weather heading mark (a UI part, 3:1)",
+        "ui",
+    ),
     "nav-home": ("Overview item accent", "Overview nav item", "text"),
     "focus-on-fill": (
         "Focus ring on a filled nav item",
@@ -254,7 +267,7 @@ def verify() -> list[str]:
             for k in TEXT_ON_SURFACES:
                 if ratio(t[k], t[ground]) < 4.5:
                     bad.append(f"{name}: {k} on {ground} {ratio(t[k], t[ground]):.2f} < 4.5")
-            for k in ("color-border-strong", "twin-a", "twin-b", "color-outline"):
+            for k in ("color-border-strong", "twin-a", "twin-b", "color-outline", "subject-context"):
                 need = 2.0 if k == "color-outline" else 3.0
                 if ratio(t[k], t[ground]) < need:
                     bad.append(f"{name}: {k} on {ground} {ratio(t[k], t[ground]):.2f} < {need}")

@@ -13,15 +13,15 @@ from nicu.synthetic.generator import FAKE_END_DATE, generate_stay
 from nicu.synthetic.load import load_synthetic
 from nicu.web import app as app_mod
 from nicu.web.app import create_app
-from nicu.web.auth import HEADER
 from nicu.web.views import FollowUpVM, build_overview
+from tests.web.access_keys import as_user
 from tests.web.test_app_skeleton import make_cfg as make_web_cfg
 
 NOW = datetime(
     FAKE_END_DATE.year, FAKE_END_DATE.month, FAKE_END_DATE.day, 23, 0, tzinfo=UTC
 )
-PARENT = {HEADER: "p@example.com"}
-FAMILY = {HEADER: "f@example.com"}
+PARENT = as_user("p@example.com")  # signed Access token plus the email header
+FAMILY = as_user("f@example.com")
 
 
 def cfg_for(patients):
@@ -160,18 +160,18 @@ def test_user_name_in_page(db):
     assert "Family 1" in r.text
 
 
-def test_drive_time_placeholder_hidden_until_plan_4(page):
-    assert "Drive time and weather" not in page.text  # Task 7b: SHOW_DRIVE_WEATHER is off
+def test_no_drive_time_text_without_context_config(page):
+    assert "Drive time and weather" not in page.text
 
 
 def test_failed_last_run_shows_failure_and_last_success(db):
     conn, cfg = db
     conn.execute("DELETE FROM sync_runs")
     conn.commit()
-    ok = runs.start_run(conn, "manual", NOW - timedelta(hours=30))
+    ok = runs.start_run(conn, "pipeline", NOW - timedelta(hours=30))
     runs.record_patient_result(conn, ok, "twin_a", _result("ok"))
     runs.finish_run(conn, ok, NOW - timedelta(hours=30))
-    bad = runs.start_run(conn, "manual", NOW - timedelta(hours=1))
+    bad = runs.start_run(conn, "pipeline", NOW - timedelta(hours=1))
     runs.record_patient_result(conn, bad, "twin_a", _result("error"))
     runs.finish_run(conn, bad, NOW - timedelta(hours=1))
     text = make_client(conn, cfg).get("/", headers=FAMILY).text
@@ -186,7 +186,7 @@ def test_ok_run_shows_updated_time(db):
     conn, cfg = db
     conn.execute("DELETE FROM sync_runs")
     conn.commit()
-    r = runs.start_run(conn, "manual", NOW - timedelta(hours=2))
+    r = runs.start_run(conn, "pipeline", NOW - timedelta(hours=2))
     runs.record_patient_result(conn, r, "twin_a", _result("ok"))
     runs.finish_run(conn, r, NOW - timedelta(hours=2))
     vm = build_overview(conn, cfg, NOW)

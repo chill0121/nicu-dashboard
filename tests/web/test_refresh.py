@@ -168,7 +168,7 @@ def test_failed_run_neutral_text_keeps_last_success(db):
     conn, _ = db
     conn.execute(
         "INSERT INTO sync_runs (trigger, started_at, finished_at, status) "
-        "VALUES ('manual', ?, ?, 'ok')",
+        "VALUES ('pipeline', ?, ?, 'ok')",
         ((NOW - timedelta(hours=2)).isoformat(), (NOW - timedelta(hours=2)).isoformat()),
     )
     conn.commit()

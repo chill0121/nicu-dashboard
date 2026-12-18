@@ -23,6 +23,8 @@
   {% endif %}
 </section>
 
+{% include "_context_slot.html" %}
+
 {% if vm.pair|selectattr("points")|list %}
 <section class="section pair" aria-labelledby="h-pair">
   <h2 id="h-pair">Weight, both twins</h2>

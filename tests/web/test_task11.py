@@ -384,3 +384,26 @@ def test_default_run_with_fake_client(db, tmp_path, monkeypatch):
     assert len(calls) == 1
     assert code == 0
     assert store.latest(connect(cfg.data_dir), KEY) is not None
+
+
+def test_refresh_default_run_uses_the_real_pipeline_parser(db, tmp_path, monkeypatch):
+    """C1: the Refresh button must keep working as `nicu pipeline` grows flags."""
+    from nicu import cli
+    from nicu.tools import notes
+    _, cfg = db
+    monkeypatch.delenv("ANTHROPIC_LOG", raising=False)
+    monkeypatch.setattr(notes, "resolve_api_key", lambda: "sk-ant-FAKE-KEY-0000")
+    cfg = _cfg_dir(cfg, tmp_path)
+    cfg.data_dir.mkdir()
+    seen = {}
+
+    def fake_pipeline(*a, **kw):
+        seen.update(kw)
+        return SimpleNamespace(
+            sync_run_id=None, patients={}, pending=0, to_send=0, estimate_usd=0.0,
+            extraction=None, extraction_error=None, derived_counts={}, normalized={},
+        )
+
+    monkeypatch.setattr(cli, "run_pipeline", fake_pipeline)
+    assert refresh_mod.default_run(cfg)() == 0
+    assert seen["skip_sync"] is False and seen["skip_extract"] is False
