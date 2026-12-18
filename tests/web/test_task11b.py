@@ -22,18 +22,19 @@ def many(n):
     return [item(f"Item {i} was noted.", "wt:2026-12-14") for i in range(n)]
 
 
-def test_chip_links_to_followups_only_when_unreviewed_exist(db):
+def test_followups_fold_counts_unreviewed_and_replaces_header_chip(db):
     conn, cfg = db
     vm = build_detail(conn, cfg, KEY, NOW)
     html = get(conn, cfg)[0].text
     n = vm.unreviewed_followups
     assert n == sum(1 for f in vm.followups if not f.reviewed)
+    assert "followup-chip" not in html  # the card right below says it; no second chip
     if n:
-        m = re.search(r'<p class="followup-chip"><a href="#followups">([^<]+)</a>', html)
-        assert m and m.group(1).startswith(f"{n} follow-up")
-        assert html.index("followup-chip") < html.index('id="summary"')
+        m = re.search(r'<h2 id="h-followups"><span aria-hidden="true">&#9888;</span> (\d+) to follow up on', html)
+        assert m and int(m.group(1)) == n
+        assert html.index('id="followups"') < html.index('id="summary"')
     else:
-        assert "followup-chip" not in html
+        assert "to follow up on</h2>" not in html.replace("To follow up on</h2>", "")
 
 
 def test_chip_text_singular_and_absent(db):
@@ -42,14 +43,17 @@ def test_chip_text_singular_and_absent(db):
     assert "1 follow-ups below" not in html
 
 
-def test_goals_and_questions_fold_progress_and_concerns_stay_open(db):
+def test_first_section_open_rest_folded_behind_show_full_summary(db):
     conn, cfg = db
     save(conn, full_facts(conn))
     block = summary_block(get(conn, cfg)[0].text)
-    folds = re.findall(r'<details class="summary-section summary-fold">\s*<summary><h3>([^<]+)</h3>', block)
-    assert folds == ["Goals", "Questions to ask the care team"]
-    assert '<div class="summary-section">\n    <h3>Progress</h3>' in block
-    assert '<div class="summary-section">\n    <h3>Concerns</h3>' in block
+    head, fold = block.split('<details class="summary-rest summary-fold">')
+    assert "<h3>Progress</h3>" in head and "<h3>Concerns</h3>" not in head
+    assert "<summary>Show full summary</summary>" in fold
+    for title in ("Concerns", "Goals", "Questions to ask the care team"):
+        assert f"<h3>{title}</h3>" in fold
+    # the provenance line and the disclaimer stay visible, outside the fold
+    assert "checked against the notes" in head and "Not medical advice" in head
 
 
 def test_only_four_items_then_show_more(db):

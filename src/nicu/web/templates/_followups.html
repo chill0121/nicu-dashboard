@@ -1,6 +1,5 @@
-<section id="followups" class="panel" aria-labelledby="h-followups">
-  <h2 id="h-followups">To follow up on</h2>
-  {% if vm.followups %}
+{% set open_items = vm.followups|rejectattr("reviewed")|list %}
+{% macro fu_list() %}
   <ul class="plain">
     {% for f in vm.followups %}
     <li class="followup{% if f.reviewed %} followup-reviewed{% endif %}" id="followup-{{ loop.index }}">
@@ -27,9 +26,24 @@
     </li>
     {% endfor %}
   </ul>
+{% endmacro %}
+<section id="followups" class="panel fu subj-followups" aria-labelledby="h-followups">
+  {% if vm.followups %}
+  <details class="fu-fold{% if open_items %} is-open-items{% endif %}"{% if fu_open %} open{% endif %}>
+    <summary>
+      <span class="fu-main">
+        <h2 id="h-followups">{% if open_items %}<span aria-hidden="true">&#9888;</span> {{ open_items|length }} to follow up on{% else %}Follow-ups reviewed{% endif %}</h2>
+        <span class="fu-first">{% if open_items %}{{ open_items[0].label }}{% if open_items|length > 1 %} <span class="fu-more">+{{ open_items|length - 1 }} more</span>{% endif %}{% else %}{{ vm.followups|length }} item{{ "" if vm.followups|length == 1 else "s" }}, all reviewed{% endif %}</span>
+      </span>
+      <span class="fu-action"><span class="fu-show">Review</span><span class="fu-hide">Hide</span></span>
+    </summary>
+    <div class="fu-body">{{ fu_list() }}</div>
+  </details>
   {% elif vm.has_data %}
+  <h2 id="h-followups">To follow up on</h2>
   <p class="muted">Nothing flagged. The care team is the authority.</p>
   {% else %}
+  <h2 id="h-followups">To follow up on</h2>
   <p class="muted">Nothing has been read from the notes yet.</p>
   <p class="muted">No follow-up items read yet.</p>
   {% endif %}

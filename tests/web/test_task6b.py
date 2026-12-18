@@ -41,7 +41,7 @@ def test_empty_twin_has_no_reassurance(empty):
     conn, cfg = empty
     t = text_of(make_client(conn, cfg).get("/", headers=PARENT).text)
     assert "Nothing flagged" not in t
-    assert "Nothing has been read from the notes yet." in t
+    assert t.count("Nothing stated in the notes yet") >= 2  # both tiles say so, nothing reassuring
     assert "No follow-up items read yet" in t
     vm = build_overview(conn, cfg, NOW)
     assert all(not c.has_data for c in vm.cards)
@@ -54,7 +54,7 @@ def test_reassurance_only_for_twin_with_data(empty):
     vm = build_overview(conn, cfg, NOW)
     assert vm.cards[0].has_data and not vm.cards[1].has_data
     assert t.count("Nothing flagged. The care team is the authority.") >= 1
-    assert "No follow-up items read yet" in t  # Twin B
+    assert "Nothing stated in the notes yet" in t  # Twin B tile: no follow-up reassurance
 
 
 # 2 / 9: banner -------------------------------------------------------------------------
@@ -86,11 +86,12 @@ def test_banner_per_twin_links_and_count_without_target(db_two):
 
     app_mod.build_overview = nocards
     try:
-        t = text_of(make_client(conn, cfg).get("/", headers=PARENT).text)
+        page = make_client(conn, cfg).get("/", headers=PARENT).text
     finally:
         app_mod.build_overview = real
-    assert "3 items to follow up on" in t
-    assert "Nothing flagged" not in t.split("Overview")[1].split("Twin A")[0]
+    banner = text_of(re.search(r'<section class="banner.*?</section>', page, re.DOTALL).group(0))
+    assert "3 items to follow up on" in banner
+    assert "Nothing flagged" not in banner
 
 
 @pytest.fixture
@@ -106,8 +107,8 @@ def test_empty_weight_is_muted_and_collapsed(empty):
     conn, cfg = empty
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert html.count('class="weight-value is-empty"') == 2  # one per twin
-    assert text_of(html).count("Nothing stated in the notes yet") == 2
-    assert html.count("<dt>Feeding</dt>") == 0  # repeated rows collapsed
+    assert text_of(html).count("Nothing stated in the notes yet") == 4  # tile and details, per twin
+    assert html.count('<span class="row-label">Feeding</span>') == 0  # repeated rows collapsed
     assert html.count("Latest notable event") == 0
 
 
@@ -116,7 +117,7 @@ def test_weight_not_stated_alone_is_muted_but_rows_stay(empty):
     _add_feeding(conn)  # feeding stated, weight not
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert '<p class="weight-value is-empty">not stated</p>' in html
-    assert html.count("<dt>Feeding</dt>") == 1  # Twin A only
+    assert html.count('<span class="row-label">Feeding</span>') == 1  # Twin A only
 
 
 # 4: brady line -----------------------------------------------------------------------------
@@ -236,7 +237,7 @@ def test_no_link_when_id_unknown(empty):
 
 
 # 8: who visited -----------------------------------------------------------------------------------
-def test_visits_collapse_after_three(empty):
+def test_visits_row_lists_every_entry_when_opened(empty):
     conn, cfg = empty
     for i, role in enumerate(["nurse", "dietitian", "lactation", "music_therapy", "physician"]):
         conn.execute(
@@ -244,9 +245,12 @@ def test_visits_collapse_after_three(empty):
             (f"v{i}", f"2031-03-3{1 if i < 2 else 0}T1{i}:00:00+00:00", role))
     conn.commit()
     html = make_client(conn, cfg).get("/", headers=PARENT).text
-    assert "Show all 5" in html and "<details" in html
-    head = html.partition("<details")[0]
-    assert head.split("Who visited")[1].count("<li>") == 3
+    assert "Show all" not in html  # round 4: no second fold; the open row lists everything
+    row = html.split('<span class="row-label">Who visited</span>')[1].split("</details>")[0]
+    assert "5 recent" in row
+    assert row.count("<li>") == 5  # more than the old limit of 3
+    for role in ("Nurse", "Dietitian", "Lactation", "Music therapy", "Physician"):
+        assert role in row
 
 
 # 10: failed status -----------------------------------------------------------------------------------
@@ -285,14 +289,14 @@ def test_failed_with_no_success_ever(empty):
 
 
 # 12: feeding wording ---------------------------------------------------------------------------------
-def test_feeding_wording_and_idfs_explainer(empty):
+def test_feeding_wording_and_no_idfs_explainer(empty):
     conn, cfg = empty
     _add_feeding(conn)
     c = build_overview(conn, cfg, NOW).cards[0]
     assert "intake 328 mL in the last 24 h (226.7 mL/kg/day)" in c.feeding_text
     assert "Feeding-skills score (IDFS): readiness 1, quality 4, as written in the notes" in c.feeding_text
     html = make_client(conn, cfg).get("/", headers=PARENT).text
-    assert "what is this?" in html and "not simply better" in html
+    assert "what is this?" not in html and "not simply better" not in html
 
 
 # nits -----------------------------------------------------------------------------------------------

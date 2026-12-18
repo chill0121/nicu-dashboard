@@ -81,6 +81,20 @@ class FollowUpVM:
     reviewed_at_text: str = ""
 
 
+IDFS_HISTORY = 6  # the latest score plus up to five earlier ones
+
+
+@dataclass(frozen=True)
+class IdfsPoint:
+    """One stated IDFS entry: both parts as the notes wrote them (None when not written)."""
+
+    readiness: int | None
+    quality: int | None
+    day_text: str  # "Dec 14"
+    doc_id: str = ""
+    time_text: str = ""  # "7 PM" (local), so two scores on one day can be told apart
+
+
 @dataclass(frozen=True)
 class TwinCardVM:
     key: str
@@ -107,9 +121,37 @@ class TwinCardVM:
     brady_marks: list[tuple[str, int | None, str, str]] = field(default_factory=list)
     links: dict[str, str] = field(default_factory=dict)  # tag name -> source note doc id
     idfs_present: bool = False
+    # Design round 4, additive: IDFS history (oldest first, latest last) and the feeding text
+    # without the IDFS clause (the card shows the score in its own block).
+    idfs_history: list[IdfsPoint] = field(default_factory=list)
+    feeding_main_text: str = ""
+    # Design round 2, additive: the glanceable tiles.
+    weight_delta_text: str = ""  # "▲ 20 g", "▼ 15 g", "no change" or ""
+    weight_delta_words: str = ""  # same, for screen readers: "up 20 g since the last weight"
+    brady_today_text: str = ""
+    brady_24h_text: str = ""
+    feed_tile_value: str = ""  # intake in the last 24 h, else the last feed, else "not stated"
+    feed_tile_sub: str = ""
+    # Design round 3, additive: one plain brady wording for tiles and card.
+    brady_value: str = ""  # "2 events", "None reported", "Not in notes today", ...
+    brady_sub: str = ""  # "last 24 h: ..." or ""
+    brady_partial: bool = False  # a none that covers part of the day only: show the qualifier
 
 
 RUN_NONE, RUN_OK, RUN_FAILED = "none", "ok", "failed"
+
+
+def nav_twins(cfg: Config) -> list[tuple[str, str]]:
+    """(key, display label) for every twin, in config order: the persistent top-bar switcher."""
+    return [(p.key, p.label) for p in cfg.patients]
+
+
+def twin_slot(cfg: Config, key: str) -> int:
+    """1-based position of a twin in the config (picks the identity colour); 0 when unknown."""
+    for i, (k, _) in enumerate(nav_twins(cfg), start=1):
+        if k == key:
+            return i
+    return 0
 
 
 @dataclass(frozen=True)
@@ -162,6 +204,7 @@ class FeedingVM:
     intake_marks: list[tuple[str, int | None, str, str]] = field(default_factory=list)
     intake_caption: str = ""
     idfs_present: bool = False
+    idfs_history: list[IdfsPoint] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -242,6 +285,7 @@ class DetailVM:
     unreviewed_followups: int = 0
     has_data: bool = True  # False: nothing at all was read from the notes or flowsheet
     notes_shown: int = NOTES_SHOWN
+    card: TwinCardVM | None = None  # the same facts the overview tile shows
 
 
 def fmt_weight(grams: float | None) -> str:
@@ -366,6 +410,35 @@ def _weight_texts(g) -> tuple[str, str, list[float]]:
     return fmt_weight(g.latest.value), change, [p.value for p in g.trend_7d]
 
 
+def _weight_delta(g) -> tuple[str, str]:
+    """(short text with an arrow, words for screen readers) for the change since the last weight."""
+    if g.latest is None or g.change_g is None:
+        return "", ""
+    if round(g.change_g) == 0:
+        return "no change", "no change since the last weight"
+    grams = f"{abs(g.change_g):,.0f} g"
+    if g.change_g < 0:
+        return f"\u25bc {grams}", f"down {grams} since the last weight"
+    return f"\u25b2 {grams}", f"up {grams} since the last weight"
+
+
+def _feed_tile(conn, key: str, now: datetime) -> tuple[str, str]:
+    """(value, sub) for the feeding tile: 24 h intake first, else the last feed, else the order."""
+    card = feeding_card(conn, key, "", now)
+    n, f, o = card.intake, card.latest_feed, card.order
+    if n is not None and n.total_ml is not None:
+        sub = "in the last 24 h"
+        if n.ml_per_kg is not None:
+            sub += f" \u00b7 {_num(n.ml_per_kg)} mL/kg/day"
+        return f"{_num(n.total_ml)} mL", sub
+    if f is not None and f.volume_ml is not None:
+        route = f" {f.route.replace('_', ' ')}" if f.route and f.route != "not_stated" else ""
+        return f"{_num(f.volume_ml)} mL", f"last feed{route}"
+    if o is not None and o.volume_ml is not None:
+        return f"{_num(o.volume_ml)} mL", "ordered"
+    return NOT_STATED, ""
+
+
 def _length_head(g) -> tuple[str, str]:
     parts = []
     if g.length is not None:
@@ -427,6 +500,28 @@ def _feeding_parts_doc(conn, key: str, now: datetime) -> tuple[str, str, str, st
     return order, feed, intake, idfs, (newest[1] if newest else "")
 
 
+def _idfs_history(conn, key: str, tz: str, now: datetime, limit: int = IDFS_HISTORY) -> list[IdfsPoint]:
+    """The last `limit` IDFS entries written at or before `now`, oldest first (latest last)."""
+    rows = []
+    for r in conn.execute(
+        "SELECT readiness, quality, at, doc_id, rowid AS _rowid FROM idfs_scores "
+        "WHERE patient_key=? AND at IS NOT NULL AND (readiness IS NOT NULL OR quality IS NOT NULL)",
+        (key,),
+    ):
+        at = _parse(r["at"])
+        if at is not None and at <= now:
+            rows.append(((at, r["doc_id"], r["_rowid"]), r))
+    rows.sort(key=lambda x: x[0])
+    out = []
+    for _, r in rows[-limit:]:
+        day = local_day(r["at"], tz)
+        at = _parse(r["at"]).astimezone(ZoneInfo(tz))
+        out.append(
+            IdfsPoint(r["readiness"], r["quality"], f"{day:%b} {day.day}", r["doc_id"], f"{at:%-I %p}")
+        )
+    return out
+
+
 def _feeding_text(conn, key: str, tz: str, now: datetime) -> str:
     order, feed, intake, idfs = _feeding_parts(conn, key, now)
     return "; ".join(p for p in (order, feed, intake, idfs) if p) or NOT_STATED
@@ -440,6 +535,36 @@ BRADY_TITLES = {
 _SINCE_UNIT = re.compile(r"\d+ (min|h|d)")
 
 
+BRADY_NOT_TODAY = "Not in notes today"
+BRADY_NOT_YET = "Not in notes yet"
+BRADY_PARTIAL_VALUE = "None noted"
+
+
+def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
+    """(value, second line, partial) for the brady tiles: one plain phrase, one qualifier.
+
+    "none reported" is shown as such only when the notes cover the whole day; a none for part
+    of the day reads "None noted" and sets `partial` (the page then adds the one tag
+    "from notes, may be incomplete"). Nothing stated reads "Not in notes", never as none.
+    """
+    if not has_data:
+        return BRADY_NOT_YET, "", False
+    today, day = t.today_text, t.last_24h_text
+    partial = brady.TEXT_NONE_PARTIAL in (today, day)
+    if today == brady.TEXT_NONE_PARTIAL:
+        value = BRADY_PARTIAL_VALUE
+    elif today == brady.TEXT_NONE:
+        value = "None reported"
+    elif today == brady.TEXT_NOT_STATED:
+        value = BRADY_NOT_TODAY
+    else:
+        value = today[0].upper() + today[1:]  # "2 events", "Events noted, count not stated"
+    sub = ""
+    if day not in (brady.TEXT_NOT_STATED, today):
+        sub = "last 24 h: " + (BRADY_PARTIAL_VALUE.lower() if day == brady.TEXT_NONE_PARTIAL else day)
+    return value, sub, partial
+
+
 def _brady(conn, key: str, tz: str, now: datetime):
     text, strip, _, _ = _brady_full(conn, key, tz, now)
     return text, strip
@@ -448,7 +573,11 @@ def _brady(conn, key: str, tz: str, now: datetime):
 def _brady_full(conn, key: str, tz: str, now: datetime):
     """(text, strip, marks, has_data); text reads "Events today: X. Last event: Y"."""
     t = brady.tracker(conn, key, tz, now)
-    text = f"Events today: {t.today_text}"
+    today = {
+        brady.TEXT_NOT_STATED: "not in the notes",
+        brady.TEXT_NONE_PARTIAL: BRADY_PARTIAL_VALUE.lower(),  # the page adds the one tag
+    }.get(t.today_text, t.today_text)
+    text = f"Events today: {today}"
     if t.since_last_text:
         since = t.since_last_text
         if _SINCE_UNIT.fullmatch(since):
@@ -572,7 +701,13 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     length_head_text, length_head_tag = _length_head(g)
     order, feed, intake, idfs, feeding_doc = _feeding_parts_doc(conn, p.key, now)
     feeding_text = "; ".join(x for x in (order, feed, intake, idfs) if x) or NOT_STATED
+    feeding_main = "; ".join(x for x in (order, feed, intake) if x)
+    idfs_history = _idfs_history(conn, p.key, tz, now) if idfs else []
     brady_text, strip, marks, brady_has_data = _brady_full(conn, p.key, tz, now)
+    bt = brady.tracker(conn, p.key, tz, now)
+    b_value, b_sub, b_partial = brady_display(bt, brady_has_data)
+    delta_text, delta_words = _weight_delta(g)
+    feed_value, feed_sub = _feed_tile(conn, p.key, now)
     resp_text = _resp_text(conn, p.key, now)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
     visits = _visits(conn, p.key, tz, now)
@@ -587,7 +722,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         "weight_change_text": _note_tag(g.latest) if g.change_g is not None else "",
         "length_head_text": "" if length_head_tag == TAG_MEASURED else length_head_tag,
         "feeding_text": TAG_NOTE if feeding_text != NOT_STATED else "",
-        "brady_text": brady.SOURCE_NOTE if brady_has_data else "",
+        "brady_text": brady.SOURCE_NOTE if brady_has_data and b_partial else "",
         "resp_text": TAG_NOTE if resp_text != NOT_STATED else "",
         "notable_text": TAG_NOTE if notable_text != NOT_STATED else "",
     }
@@ -636,6 +771,17 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         brady_marks=marks,
         links=links,
         idfs_present=bool(idfs),
+        idfs_history=idfs_history,
+        feeding_main_text=feeding_main,
+        weight_delta_text=delta_text,
+        weight_delta_words=delta_words,
+        brady_today_text=bt.today_text,
+        brady_24h_text=bt.last_24h_text,
+        feed_tile_value=feed_value,
+        feed_tile_sub=feed_sub,
+        brady_value=b_value,
+        brady_sub=b_sub,
+        brady_partial=b_partial,
     )
 
 
@@ -900,6 +1046,7 @@ def build_detail(
                 else ""
             ),
             idfs_present=bool(idfs),
+            idfs_history=_idfs_history(conn, key, tz, now) if idfs else [],
         ),
         brady=BradyVM(
             text=brady_text,
@@ -913,6 +1060,7 @@ def build_detail(
         summary=build_summary(
             conn, cfg, key, now, {n.doc_id for n in notes}, card.has_data
         ),
+        card=card,
     )
 
 

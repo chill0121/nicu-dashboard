@@ -19,7 +19,14 @@ from fastapi.templating import Jinja2Templates
 from nicu.config import Config
 from nicu.derive import brady, followups
 from nicu.web.auth import Identity, require_parent, resolve_identity
-from nicu.web.charts import bar_strip, day_marks, fmt_num, line_chart, sparkline
+from nicu.web.charts import (
+    bar_strip,
+    day_marks,
+    fmt_num,
+    idfs_strip,
+    line_chart,
+    sparkline,
+)
 from nicu.web.refresh import (
     EXIT_LOCKED,
     RefreshRunner,
@@ -34,6 +41,8 @@ from nicu.web.views import (
     build_note,
     build_overview,
     build_status,
+    nav_twins,
+    twin_slot,
 )
 
 OPEN_PATHS = frozenset({"/healthz"})
@@ -98,7 +107,7 @@ def intake_strip(marks) -> str:
 
 
 BRADY_LEGEND = (
-    "Last 7 days, oldest first. Bar: count. Hollow 0 is none reported. Dashed ? is not stated."
+    "Last 7 days, oldest first. Bar: count. Hollow 0 is none reported. Dashed ? means the notes do not say."
 )
 
 
@@ -146,10 +155,13 @@ def create_app(
     templates.env.globals.update(
         sparkline=sparkline,
         bar_strip=bar_strip,
+        idfs_strip=idfs_strip,
         day_marks=day_marks,
         line_chart=line_chart,
         intake_strip=intake_strip,
         fmt_num=fmt_num,
+        nav_twins=lambda: nav_twins(cfg),
+        twin_slot=lambda key: twin_slot(cfg, key),
         brady_legend=BRADY_LEGEND,
         show_drive_weather=SHOW_DRIVE_WEATHER,
         refresh_info=lambda: _refresh_info(runner.status()),
@@ -206,6 +218,7 @@ def create_app(
                 "brady_source": brady.SOURCE_NOTE,
                 "followup_target": first.key if first else None,
                 "status": vm,
+                "nav_current": "overview",
             },
         )
 
@@ -232,6 +245,7 @@ def create_app(
             "role": who.role,
             "is_parent": who.role == "parent",
             "brady_source": brady.SOURCE_NOTE,
+            "nav_current": key,
         }
 
     @app.get("/patient/{key}", response_class=HTMLResponse)
@@ -296,6 +310,8 @@ def create_app(
                 "user_name": request.state.identity.name,
                 "is_parent": request.state.identity.role == "parent",
                 "status": status,
+                "nav_current": key,
+                "nav_note": True,
             },
         )
 
@@ -314,6 +330,7 @@ def create_app(
             if request.headers.get("HX-Request") != "true":
                 return RedirectResponse(f"/patient/{key}#followups", status_code=303)
             ctx = _detail_ctx(request, conn, key)
+            ctx["fu_open"] = True  # keep the list open after a review
         finally:
             conn.close()
         return templates.TemplateResponse(request, "_followups.html", ctx)

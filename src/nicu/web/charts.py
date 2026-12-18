@@ -53,18 +53,38 @@ def _points(xs: list[float], ys: list[float]) -> str:
     return " ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys, strict=True))
 
 
+def _axes(x0: float, x1: float, y0: float, y1: float, xticks: list[float], yticks: list[float],
+          tick: float) -> str:
+    """Visible axis lines (y at x0, x at y1) with tick marks, drawn in the neutral axis token."""
+    parts = [
+        f'<line class="axis-line" x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0:.1f}" y2="{y1:.1f}"/>',
+        f'<line class="axis-line" x1="{x0:.1f}" y1="{y1:.1f}" x2="{x1:.1f}" y2="{y1:.1f}"/>',
+    ]
+    parts += [
+        f'<line class="axis-line" x1="{x0 - tick:.1f}" y1="{y:.1f}" x2="{x0:.1f}" y2="{y:.1f}"/>'
+        for y in yticks
+    ]
+    parts += [
+        f'<line class="axis-line" x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y1 + tick:.1f}"/>'
+        for x in xticks
+    ]
+    return "".join(parts)
+
+
 def sparkline(values: list[float], *, width: int = 120, height: int = 28) -> str:
     vals = _finite(values)
     if not vals:
         return ""
-    xs = _xs(len(vals), _PAD, width - _PAD)
-    ys = _scale(vals, _PAD, height - _PAD)
+    ax_x, ax_y = 5, height - 5  # axis lines; ticks reach 3 units past them
+    xs = _xs(len(vals), ax_x + 6, width - _PAD)
+    ys = _scale(vals, _PAD, ax_y - 6)
     label = (
         f"Trend: first {_fmt(vals[0])}, last {_fmt(vals[-1])}, "
         f"{len(vals)} value{'s' if len(vals) != 1 else ''}"
     )
     body = (
-        f'<polyline points="{_points(xs, ys)}" fill="none" stroke="currentColor" '
+        _axes(ax_x, width - _PAD, _PAD, ax_y, [xs[0], xs[-1]], sorted({min(ys), max(ys)}), 3)
+        + f'<polyline points="{_points(xs, ys)}" fill="none" stroke="currentColor" '
         'stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
         f'<circle cx="{xs[-1]:.1f}" cy="{ys[-1]:.1f}" r="2" fill="currentColor"/>'
     )
@@ -77,14 +97,15 @@ def line_chart(
     pts = sorted((d, float(v)) for d, v in points if math.isfinite(v))
     if not pts:
         body = (
-            f'<text x="{width / 2:.1f}" y="{height / 2:.1f}" text-anchor="middle" '
+            f'<text class="axis" x="{width / 2:.1f}" y="{height / 2:.1f}" text-anchor="middle" '
             'fill="currentColor" font-size="13">No data</text>'
         )
         return _svg(width, height, "No data", body)
-    left, right, top, bottom = 62, 8, 10, 26
+    left, right, top, bottom = 70, 8, 10, 26
+    axis_y = height - bottom  # the x axis; data sits clear of both axes
     vals = [v for _, v in pts]
-    xs = _xs(len(pts), left, width - right)
-    ys = _scale(vals, top, height - bottom)
+    xs = _xs(len(pts), left + 10, width - right - 4)
+    ys = _scale(vals, top + 4, axis_y - 10)
     u = escape(unit)
     first, last = pts[0], pts[-1]
     label = (
@@ -103,19 +124,82 @@ def line_chart(
         if len(pts) > 1
         else ""
     )
+    y_hi, y_lo = min(ys), max(ys)
     ylab = (
-        f'<text x="{left - 4}" y="{top + 5}" text-anchor="end" font-size="{_TICK}" '
+        f'<text class="axis" x="{left - 9}" y="{y_hi + 5:.1f}" text-anchor="end" font-size="{_TICK}" '
         f'fill="currentColor">{escape(fmt_num(max(vals)))} {u}</text>'
-        f'<text x="{left - 4}" y="{height - bottom}" text-anchor="end" font-size="{_TICK}" '
-        f'fill="currentColor">{escape(fmt_num(min(vals)))} {u}</text>'
     )
+    if y_lo != y_hi:
+        ylab += (
+            f'<text class="axis" x="{left - 9}" y="{y_lo + 5:.1f}" text-anchor="end" font-size="{_TICK}" '
+            f'fill="currentColor">{escape(fmt_num(min(vals)))} {u}</text>'
+        )
+    axes = _axes(left, width - right, top, axis_y, xs, sorted({y_hi, y_lo}), 5)
     xlab = (
-        f'<text x="{left}" y="{height - 6}" font-size="{_TICK}" fill="currentColor">'
+        f'<text class="axis" x="{left}" y="{height - 6}" font-size="{_TICK}" fill="currentColor">'
         f"{first[0].isoformat()}</text>"
-        f'<text x="{width - right}" y="{height - 6}" text-anchor="end" font-size="{_TICK}" '
+        f'<text class="axis" x="{width - right}" y="{height - 6}" text-anchor="end" font-size="{_TICK}" '
         f'fill="currentColor">{last[0].isoformat()}</text>'
     )
-    return _svg(width, height, label, ylab + xlab + line + dots)
+    return _svg(width, height, label, axes + ylab + xlab + line + dots)
+
+
+def idfs_strip(
+    values: list[int | None], days: list[str], *, name: str, times: list[str] | None = None
+) -> str:
+    """One row of numbered dots for one IDFS part, oldest first; the last dot is the latest.
+
+    The latest dot is larger and filled and carries the word "Latest"; earlier ones are hollow.
+    A part the note did not state is a dashed dot with "?". Every dot has a title and the
+    whole figure a label that lists each value with its date.
+    """
+    step, r_old, r_new = 48, 10, 12
+    n = max(len(values), 1)
+    times = times or [""] * len(values)
+    width, height = n * step, 84
+    cy = 34
+    parts: list[str] = []
+    said: list[str] = []
+    for i, (v, day, clock) in enumerate(zip(values, days, times, strict=True)):
+        cx = step * i + step / 2
+        latest = i == len(values) - 1
+        stated = v is not None
+        word = f"{name} {v}" if stated else f"{name} not stated"
+        when = f"{day} {clock}".strip()
+        tip = f"<title>{escape(word)}, {escape(when)}{', latest' if latest else ''}</title>"
+        said.append(f"{v if stated else 'not stated'} on {when}")
+        r = r_new if latest else r_old
+        if latest and stated:
+            dot = f'<circle class="idfs-dot is-latest" cx="{cx:.1f}" cy="{cy}" r="{r}" fill="currentColor"/>'
+            txt_cls = "idfs-num on-fill"
+        elif stated:
+            dot = (f'<circle class="idfs-dot" cx="{cx:.1f}" cy="{cy}" r="{r}" fill="none" '
+                   'stroke="currentColor" stroke-width="2"/>')
+            txt_cls = "idfs-num"
+        else:
+            dot = (f'<circle class="idfs-dot" cx="{cx:.1f}" cy="{cy}" r="{r}" fill="none" '
+                   'stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/>')
+            txt_cls = "idfs-num"
+        parts.append(
+            f"<g>{tip}{dot}"
+            f'<text class="{txt_cls}" x="{cx:.1f}" y="{cy + 5}" text-anchor="middle" font-size="14" '
+            f'font-weight="700">{escape(str(v) if stated else "?")}</text>'
+            f'<text class="axis" x="{cx:.1f}" y="{height - 19}" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{escape(day)}</text>'
+            + (
+                f'<text class="axis" x="{cx:.1f}" y="{height - 4}" text-anchor="middle" font-size="13" '
+                f'fill="currentColor">{escape(clock)}</text>'
+                if clock else ""
+            )
+            + (
+                f'<text class="idfs-latest-word" x="{cx:.1f}" y="12" text-anchor="middle" '
+                f'font-size="13" font-weight="700" fill="currentColor">Latest</text>'
+                if latest else ""
+            )
+            + "</g>"
+        )
+    label = f"{name}, oldest to latest: " + "; ".join(said)
+    return _svg(width, height, label, "".join(parts))
 
 
 def bar_strip(days: list[tuple[str, int | None, str]]) -> str:
@@ -125,8 +209,8 @@ def bar_strip(days: list[tuple[str, int | None, str]]) -> str:
     recorded = [(lab, v) for lab, v, _ in days if v is not None]
     if not recorded:
         body = (
-            f'<text x="{width / 2:.1f}" y="{height / 2:.1f}" text-anchor="middle" '
-            'fill="currentColor" font-size="11">No data</text>'
+            f'<text class="axis" x="{width / 2:.1f}" y="{height / 2:.1f}" text-anchor="middle" '
+            'fill="currentColor" font-size="13">No data</text>'
         )
         return _svg(width, height, "No data", body)
     top = max(v for _, v in recorded)
@@ -197,9 +281,9 @@ def day_marks(days: list[tuple[str, int | None, str, str]]) -> str:
             top_txt = "?"
         parts.append(
             f"<g>{tip}{mark}"
-            f'<text x="{cx:.1f}" y="{y - 3:.1f}" text-anchor="middle" font-size="13" '
+            f'<text class="axis" x="{cx:.1f}" y="{y - 3:.1f}" text-anchor="middle" font-size="13" '
             f'fill="currentColor">{escape(top_txt)}</text>'
-            f'<text x="{cx:.1f}" y="{height - 5}" text-anchor="middle" font-size="13" '
+            f'<text class="axis" x="{cx:.1f}" y="{height - 5}" text-anchor="middle" font-size="13" '
             f'fill="currentColor">{escape(lab)}</text></g>'
         )
         notes.append(title)

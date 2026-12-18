@@ -1,3 +1,4 @@
+{% import "_macros.html" as m with context %}
 {% macro tag(name) -%}
 {%- if card.tags.get(name) %} {% if card.links.get(name) -%}
 <a class="tag" href="/patient/{{ card.key }}#note-{{ card.links[name] }}">{{ card.tags[name] }}</a>
@@ -10,14 +11,20 @@
 {%- elif w|length > 3 %}{{ w[:-3]|join(' ') }} <span class="nowrap">{{ w[-3:]|join(' ') }}{{ tag(name) }}</span>
 {%- else %}<span class="nowrap">{{ text }}{{ tag(name) }}</span>{% endif -%}
 {%- endmacro %}
-<article class="card" aria-labelledby="h-{{ card.key }}">
+{#- One compact row: label and a one-line preview; the full text opens one tap deeper. -#}
+{% macro row_open(label, preview, subj="") -%}
+<details class="row {{ subj }}"><summary><span class="row-label">{{ label }}</span><span class="row-preview">{{ preview }}</span></summary><div class="row-body">
+{%- endmacro %}
+{% macro row_close() %}</div></details>{% endmacro %}
+
+<section class="card twin-{{ twin_slot(card.key) }}" aria-labelledby="d-{{ card.key }}">
   <header class="card-head">
-    <h2 id="h-{{ card.key }}"><a href="/patient/{{ card.key }}">{{ card.label }}</a></h2>
-    <p class="muted">{{ card.age_text }}</p>
-    <p class="muted">{{ card.stay_text }}</p>
+    <h2 id="d-{{ card.key }}">{{ card.label }} <span class="card-head-sub">details</span></h2>
   </header>
 
-  <div class="weight">
+  <div class="rows">
+    {{ row_open("Growth", card.length_head_text if card.length_head_text != "not stated" else card.weight_change_text, "subj-growth") }}
+    <div class="weight subj-growth">
     {% if card.nothing_stated %}
     <p class="weight-value is-empty">Nothing stated in the notes yet</p>
     {% elif card.weight_text == "not stated" %}
@@ -28,58 +35,46 @@
     {% if card.weight_change_text != "not stated" %}<p class="muted">{{ val(card.weight_change_text, "weight_change_text") }}</p>{% endif %}
     {% if card.trend %}<div class="spark">{{ sparkline(card.trend)|safe }}<p class="muted spark-caption">7 days</p></div>{% endif %}
     {% if card.length_head_text != "not stated" %}<p>{{ val(card.length_head_text, "length_head_text") }}</p>{% endif %}
-  </div>
-
-  <dl class="facts">
-    {% if not card.nothing_stated %}
-    <dt>Feeding</dt>
-    <dd>{{ card.feeding_text }}{{ tag("feeding_text") }}
-      {% if card.idfs_present %}{% include "_idfs_explain.html" %}{% endif %}</dd>
-    {% endif %}
-
-    <dt>Bradycardia tracker</dt>
-    <dd>{{ val(card.brady_text, "brady_text") }}
-      {% if card.brady_has_data %}
-      <div class="strip">{{ day_marks(card.brady_marks)|safe }}</div>
-      <p class="muted legend">{{ brady_legend }}</p>
-      {% endif %}
-    </dd>
-
-    <dt>Respiratory support</dt>
-    <dd>{{ card.resp_text }}{{ tag("resp_text") }}</dd>
-
-    <dt>Who visited</dt>
-    <dd>{% if card.visits %}
-      <ul class="plain">{% for who, when in card.visits[:3] %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
-      {% if card.visits|length > 3 %}
-      <details class="explain"><summary>Show all {{ card.visits|length }}</summary>
-        <ul class="plain">{% for who, when in card.visits[3:] %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
-      </details>
-      {% endif %}
-      {% else %}not stated{% endif %}</dd>
-
-    <dt>New results</dt>
-    <dd>{{ card.new_results_text }}</dd>
+    </div>
+    {{ row_close() }}
 
     {% if not card.nothing_stated %}
-    <dt>Latest notable event</dt>
-    <dd>{{ val(card.notable_text, "notable_text") }}</dd>
-    {% endif %}
-  </dl>
-
-  <section class="followups" aria-label="Open follow-ups for {{ card.label }}">
-    <h3>To follow up on</h3>
-    {% if card.followups %}
-    <ul class="plain">
-      {% for f in card.followups %}
-      <li class="followup"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></li>
-      {% endfor %}
-    </ul>
-    {% elif card.has_data %}
-    <p class="muted">Nothing flagged. The care team is the authority.</p>
+    {{ row_open("Feeding", card.feed_tile_value ~ (" " ~ card.feed_tile_sub if card.feed_tile_sub else ""), "subj-feeds") }}
+    {% if card.idfs_history %}
+    {% if card.feeding_main_text %}<p>{{ card.feeding_main_text }}{{ tag("feeding_text") }}</p>{% endif %}
+    {{ m.idfs_block(card.idfs_history, "" if card.feeding_main_text else tag("feeding_text")) }}
     {% else %}
-    <p class="muted">Nothing has been read from the notes yet.</p>
-    <p class="muted">No follow-up items read yet.</p>
+    <p>{{ card.feeding_text }}{{ tag("feeding_text") }}</p>
     {% endif %}
-  </section>
-</article>
+    {{ row_close() }}
+    {% endif %}
+
+    {{ row_open("Bradycardia tracker", card.brady_value, "subj-brady") }}
+    <p>{{ val(card.brady_text, "brady_text") }}</p>
+    {% if card.brady_has_data %}
+    <div class="strip subj-brady">{{ day_marks(card.brady_marks)|safe }}</div>
+    <details class="explain how-to"><summary>How to read this</summary><p class="muted legend">{{ brady_legend }}</p></details>
+    {% endif %}
+    {{ row_close() }}
+
+    {{ row_open("Respiratory support", card.resp_text) }}
+    <p>{{ card.resp_text }}{{ tag("resp_text") }}</p>
+    {{ row_close() }}
+
+    {{ row_open("Who visited", (card.visits|length ~ " recent") if card.visits else "not stated") }}
+    {% if card.visits %}
+      <ul class="plain visits">{% for who, when in card.visits %}<li>{{ who }} {{ when }}</li>{% endfor %}</ul>
+    {% else %}<p>not stated</p>{% endif %}
+    {{ row_close() }}
+
+    {{ row_open("New results", card.new_results_text, "subj-labs") }}
+    <p>{{ card.new_results_text }}</p>
+    {{ row_close() }}
+
+    {% if not card.nothing_stated %}
+    {{ row_open("Latest notable event", card.notable_text) }}
+    <p>{{ val(card.notable_text, "notable_text") }}</p>
+    {{ row_close() }}
+    {% endif %}
+  </div>
+</section>

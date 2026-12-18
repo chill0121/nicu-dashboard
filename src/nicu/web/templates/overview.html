@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
 {% block title %}Overview · NICU dashboard{% endblock %}
 {% block content %}
 <h1 class="sr-only">Overview</h1>
@@ -20,6 +21,12 @@
   {% else %}
   <p>No follow-up items read yet.</p>
   {% endif %}
+</section>
+
+<section class="tiles" aria-label="Twins at a glance">
+{% for card in vm.cards %}
+  {% include "_tile.html" %}
+{% endfor %}
 </section>
 
 <div class="cards">

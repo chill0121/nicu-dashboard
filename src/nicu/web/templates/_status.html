@@ -5,18 +5,20 @@
   {%- if r.state == "running" %} hx-get="/refresh/status" hx-trigger="every 3s" hx-target="#status" hx-swap="outerHTML"{% endif %}>
   <div class="status-row">
   {% if r.state == "running" %}
-  <p class="status-line">Refreshing... this can take a few minutes</p>
+  <p class="status-line"><span class="status-icon" aria-hidden="true">&#8635;</span> Refreshing... this can take a few minutes</p>
   {% elif failed %}
-  <p class="status-line"><span aria-hidden="true">&#9888;</span> Update failed.
+  <p class="status-line"><span class="status-icon" aria-hidden="true">&#9888;</span> Update failed.
     {% if status.last_success_text %}Last successful update: {{ status.updated_at_text }}.{% else %}No successful update yet.{% endif %}</p>
   {% elif status.run_state == "ok" %}
-  <p class="status-line">Updated {{ status.updated_at_text }}</p>
+  <p class="status-line"><span class="status-icon" aria-hidden="true">&#10003;</span> Updated {{ status.updated_at_text.split(" · ")[0] }}{% if " · " in status.updated_at_text %}<span class="status-abs"> · {{ status.updated_at_text.split(" · ")[1] }}</span>{% endif %}</p>
   {% else %}
-  <p class="status-line">Updated never</p>
+  <p class="status-line"><span class="status-icon" aria-hidden="true">&#9675;</span> Updated never</p>
   {% endif %}
   {% if is_parent %}
   <form method="post" action="/refresh" hx-post="/refresh" hx-target="#status" hx-swap="outerHTML" hx-disabled-elt="find button">
-    <button type="submit" class="button"{% if r.state == "running" %} disabled{% endif %}>Refresh</button>
+    <button type="submit" class="button button-icon" title="Refresh"{% if r.state == "running" %} disabled{% endif %}>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v5h-5"/></svg>
+      <span class="btn-label">Refresh</span></button>
   </form>
   {% endif %}
   </div>

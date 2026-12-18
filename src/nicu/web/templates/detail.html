@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
 {% block title %}{{ vm.header.label }} · NICU dashboard{% endblock %}
 {% block content %}
 {% set g = vm.growth %}
@@ -12,33 +13,46 @@
       <p class="note-link"><a href="/patient/{{ key }}/note/{{ n.doc_id }}">Read full note</a></p>
     </li>
 {% endmacro %}
-<p><a class="back" href="/">&larr; Overview</a></p>
-<section id="header" class="panel" aria-label="Header">
+<section id="header" class="panel panel-twin twin-{{ twin_slot(key) }}" aria-label="Header">
   <h1>{{ vm.header.label }}</h1>
-  <p class="muted">Age: {{ vm.header.age_text }}</p>
-  <p class="muted">{% if vm.header.stay_text == "not stated" %}Time in NICU: not stated{% else %}{{ vm.header.stay_text }}{% endif %}</p>
-  {% if vm.unreviewed_followups %}<p class="followup-chip"><a href="#followups">{{ vm.unreviewed_followups }} follow-up{{ "" if vm.unreviewed_followups == 1 else "s" }} below</a></p>{% endif %}
+  {% set day = vm.header.age_text.split(",")[0] %}
+  <p class="muted">{{ vm.header.age_text }}{% if vm.header.stay_text != "not stated" and "Day " ~ vm.header.stay_text.split(" ")[0] != day %} &middot; {{ vm.header.stay_text }}{% endif %}</p>
 </section>
 
+<div class="sections">
 <nav aria-label="On this page">
   <ul class="plain jump">
-    {% if vm.summary %}<li><a href="#summary">Summary</a></li>{% endif %}
-    <li><a href="#followups">Follow-ups</a></li>
-    <li><a href="#growth">Growth</a></li>
+    <li><a class="subj-followups" href="#followups">Follow-ups</a></li>
+    {% if vm.summary %}<li><a class="subj-summary" href="#summary">Summary</a></li>{% endif %}
+    <li><a class="subj-growth" href="#growth">Growth</a></li>
     {% if vm.has_data %}
-    <li><a href="#brady">Bradycardia</a></li>
-    <li><a href="#feeds">Feeds</a></li>
-    <li><a href="#tests">Test results</a></li>
+    <li><a class="subj-brady" href="#brady">Brady</a></li>
+    <li><a class="subj-feeds" href="#feeds">Feeds</a></li>
+    <li><a class="subj-labs" href="#tests">Labs</a></li>
     {% endif %}
-    <li><a href="#notes">Notes</a></li>
+    <li><a class="subj-notes" href="#notes">Notes</a></li>
   </ul>
 </nav>
-
-{% include "_summary.html" %}
+</div>
 
 {% include "_followups.html" %}
 
-<section id="growth" class="panel" aria-labelledby="h-growth">
+{% if vm.has_data %}
+<section id="keyfacts" class="keyfacts" aria-label="Key facts">
+  <dl class="stats">
+    {{ m.weight_stat(vm.card) }}
+    {{ m.brady_stat(vm.card) }}
+    {% call m.stat("Feeding", "subj-feeds") %}
+      <span class="stat-value{% if vm.card.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ vm.card.feed_tile_value }}</span>
+      {% if vm.card.feed_tile_sub %}<span class="stat-sub">{{ vm.card.feed_tile_sub }}</span>{% endif %}
+    {% endcall %}
+  </dl>
+</section>
+{% endif %}
+
+{% include "_summary.html" %}
+
+<section id="growth" class="panel subj-growth" aria-labelledby="h-growth">
   <h2 id="h-growth">Growth</h2>
   {% if g.latest_text == "not stated" %}
   <p class="weight-value is-empty">Weight: not stated</p>
@@ -64,23 +78,23 @@
 </section>
 
 {% if vm.has_data %}
-<section id="brady" class="panel" aria-labelledby="h-brady">
-  <h2 id="h-brady">Bradycardia tracker <span class="tag">{{ brady_source }}</span></h2>
+<section id="brady" class="panel subj-brady" aria-labelledby="h-brady">
+  <h2 id="h-brady">Bradycardia tracker{% if vm.card.brady_partial %} <span class="tag">{{ brady_source }}</span>{% endif %}</h2>
   {% if vm.brady.has_data %}
   <p>{{ vm.brady.text }}</p>
   <p class="muted">{{ vm.brady.total_text }}</p>
   <div class="strip">{{ day_marks(vm.brady.marks)|safe }}</div>
-  <p class="muted legend">{{ brady_legend }}</p>
+  <details class="explain how-to"><summary>How to read this</summary><p class="muted legend">{{ brady_legend }}</p></details>
   {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
 
-<section id="feeds" class="panel" aria-labelledby="h-feeds">
+<section id="feeds" class="panel subj-feeds" aria-labelledby="h-feeds">
   <h2 id="h-feeds">Feeds{% if fd.tag %} <span class="tag">{{ fd.tag }}</span>{% endif %}</h2>
   {% if fd.tag %}
   <dl class="facts">
     <dt>Order</dt><dd>{{ fd.order_text }}</dd>
     <dt>Latest feed</dt><dd>{{ fd.latest_feed_text }}</dd>
-    <dt>IDFS</dt><dd>{{ fd.idfs_text }}{% if fd.idfs_present %}{% include "_idfs_explain.html" %}{% endif %}</dd>
+    <dt>IDFS</dt><dd>{% if fd.idfs_history %}{{ m.idfs_block(fd.idfs_history) }}{% else %}{{ fd.idfs_text }}{% endif %}</dd>
     <dt>Intake</dt><dd>{{ fd.intake_text }}
       {% if fd.intake_marks %}<div class="strip">{{ intake_strip(fd.intake_marks)|safe }}</div>
       <p class="muted legend">{{ fd.intake_caption }}</p>{% endif %}
@@ -89,7 +103,7 @@
   {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
 
-<section id="tests" class="panel" aria-labelledby="h-tests">
+<section id="tests" class="panel subj-labs" aria-labelledby="h-tests">
   <h2 id="h-tests">Test results</h2>
   {% if vm.labs %}
   <ul class="plain">
@@ -113,7 +127,7 @@
 </section>
 {% endif %}
 
-<section id="notes" class="panel" aria-labelledby="h-notes">
+<section id="notes" class="panel subj-notes" aria-labelledby="h-notes">
   <h2 id="h-notes">Care team notes</h2>
   {% if vm.notes %}
   <ul class="plain">

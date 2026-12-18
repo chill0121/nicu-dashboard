@@ -41,7 +41,7 @@ def text_of(html: str) -> str:
 
 def summary_block(html: str) -> str:
     start = html.index('id="summary"')
-    return html[html.rindex("<", 0, start):html.index('id="followups"')]
+    return html[html.rindex("<", 0, start):html.index('id="growth"')]
 
 
 class Fake:

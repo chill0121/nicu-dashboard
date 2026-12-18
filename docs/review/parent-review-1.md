@@ -24,10 +24,11 @@ Do not press Refresh or Regenerate on this copy. They would try to use the real 
 
 ## What to look at
 
+0. **Navigation:** a left sidebar (Overview, Twin A, Twin B) on a wide window; on a phone-width window a bar along the bottom with the same three. The current page is filled with a bar and a check or underline.
 1. **Overview** (open it on your phone too, same address needs the computer's network name, or just shrink the browser window to phone width):
-   card order, whether the first thing you see is what you would look for first, the wording of "not stated", the bradycardia strip, "who visited".
+   card order, whether the first thing you see is what you would look for first, the wording of "not stated", the bradycardia strip, "who visited" (open the row: it lists everyone).
 2. **A detail page** (tap a twin): section order, the jump list, the summary at the top, follow-ups ("From the note", "Ask the care team"), growth
-   charts, feeding block, test results, notes list and the full-note page.
+   charts, feeding block (the latest feeding-skills score and the last five before it as numbered dots), test results, notes list and the full-note page.
 3. **The summary:** are progress, concerns, goals and questions what you would want each morning? Anything alarming, confusing, or missing? Is
    "through <time>" clear? Would you want it shorter or longer?
 4. **Family view:** no Refresh, no Mark reviewed, no Regenerate.

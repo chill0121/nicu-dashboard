@@ -73,7 +73,8 @@ def test_both_twin_labels_and_links(page):
 def test_tags_and_brady_wording(db, page):
     conn, cfg = db
     assert "from note" in page.text
-    assert brady.SOURCE_NOTE in page.text
+    # the qualifier shows only where a none covers part of the day, never as a blanket tag
+    assert page.text.count(brady.SOURCE_NOTE) <= 2 * 2
     vm = build_overview(conn, cfg, NOW)
     flat = " ".join(re.sub(r"<[^>]+>", " ", page.text.replace("&#39;", "'")).split())
     for c in vm.cards:
@@ -99,17 +100,16 @@ def test_empty_twin_shows_not_stated_in_each_field(tmp_path):
 
 def test_followup_label_html_is_escaped(db, monkeypatch):
     conn, cfg = db
-    real = app_mod.build_overview
+    real = app_mod.build_detail
     evil = "<script>alert(1)</script></note>"
 
-    def patched(c, cf, now):
-        vm = real(c, cf, now)
+    def patched(c, cf, key, now):
+        vm = real(c, cf, key, now)
         item = FollowUpVM("k1", evil, "other", "From note", False, "", True)
-        cards = [replace(vm.cards[0], followups=[item]), *vm.cards[1:]]
-        return replace(vm, cards=cards, followup_count=1)
+        return replace(vm, followups=[item])
 
-    monkeypatch.setattr(app_mod, "build_overview", patched)
-    r = make_client(conn, cfg).get("/", headers=PARENT)
+    monkeypatch.setattr(app_mod, "build_detail", patched)
+    r = make_client(conn, cfg).get("/patient/twin_a", headers=PARENT)
     assert "<script>alert(1)" not in r.text
     assert "</note>" not in r.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text
@@ -191,7 +191,8 @@ def test_ok_run_shows_updated_time(db):
     runs.finish_run(conn, r, NOW - timedelta(hours=2))
     vm = build_overview(conn, cfg, NOW)
     text = make_client(conn, cfg).get("/", headers=FAMILY).text
-    assert f"Updated {vm.updated_at_text}" in text
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text))  # the time part sits in its own span
+    assert f"Updated {vm.updated_at_text}" in plain
     assert "Update failed" not in text
 
 

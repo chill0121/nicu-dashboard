@@ -104,7 +104,7 @@ def test_note_page_names_the_child_and_has_no_inline_style(db):
     conn, cfg = db
     doc = conn.execute("SELECT doc_id FROM notes WHERE patient_key='twin_a'").fetchone()[0]
     html = get(conn, cfg, f"/patient/twin_a/note/{doc}").text
-    assert re.search(r'<p class="muted">\s*Twin A\s*</p>', html)
+    assert re.search(r'<span class="muted">\s*Twin A\s*</span>', html)
     assert "style=" not in html
     assert "pre-wrap" in rule(".note-text")
 
@@ -168,7 +168,7 @@ def test_intake_strip_labelled_with_ml(empty):
     html = get(conn, cfg, "/patient/twin_a").text
     t = text_of(html)
     assert "Last 7 days with a stated total, oldest first: 232, 248, 328 mL" in t
-    svg = re.search(r'id="feeds".*?(<svg.*?</svg>)', html, re.DOTALL).group(1)
+    svg = re.search(r'id="feeds".*?<div class="strip">(<svg.*?</svg>)', html, re.DOTALL).group(1)
     for v in ("232", "248", "328"):
         assert f">{v}</text>" in svg
     assert "Wednesday: 232 mL" in svg or "Sunday: 232 mL" in svg or ": 232 mL" in svg
@@ -281,8 +281,8 @@ def test_sparse_twin_is_quiet_and_collapsed(empty):
     assert t.count("No measurements yet") == 1
     assert "No data" not in html
     assert t.count("Nothing stated in the notes yet") == 1
-    assert "Time in NICU: not stated" in t
-    assert "Age: Day" in t
+    assert "Time in NICU" not in t  # an unstated stay adds nothing to the one-line status
+    assert re.search(r"Day \d+, corrected \d+w\dd", t) and "Age:" not in t
     assert 'id="feeds"' not in html and 'id="tests"' not in html
 
 
@@ -355,11 +355,11 @@ def test_tags_are_lower_case(db):
             assert tag == tag.lower(), tag
 
 
-def test_idfs_explainer_on_detail(empty):
+def test_no_idfs_explainer_on_detail(empty):
     conn, cfg = empty
     add_feeding(conn)
     t = text_of(get(conn, cfg, "/patient/twin_a").text)
-    assert "what is this?" in t and "readiness 1 to 5" in t
+    assert "what is this?" not in t and "readiness 1 to 5" not in t
 
 
 # 18 -----------------------------------------------------------------------------------

@@ -11,13 +11,30 @@
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-<header class="site-header">
-  <a class="site-title" href="/">NICU dashboard</a>
-  <span class="who">Signed in as {{ user_name }}</span>
-</header>
+<div class="shell">
+<nav aria-label="Pages" class="sidenav">
+  <p class="side-title" aria-hidden="true">NICU dashboard</p>
+  <ul class="side-list">
+    {% set home = nav_current == 'overview' %}
+    <li><a class="nav-item nav-home{% if home %} is-current{% endif %}" href="/"{% if home %} aria-current="page"{% endif %}>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h4.5v-5.5h4v5.5h4.5V10"/></svg>
+      <span class="nav-label">Overview</span>{% if home %}<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endif %}</a></li>
+    {% for tkey, tlabel in nav_twins() %}
+    {% set here = nav_current == tkey %}
+    <li><a class="nav-item twin-{{ loop.index }}{% if here %} is-current{% endif %}" href="/patient/{{ tkey }}" title="{{ tlabel }}" aria-label="{{ tlabel }}{% if here %} (current){% endif %}"
+      {%- if here and not nav_note %} aria-current="page"{% elif here %} aria-current="true"{% endif %}>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-6.5 7-6.5s7 2.6 7 6.5"/></svg>
+      <span class="nav-label">{{ tlabel }}</span>{% if here %}<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endif %}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
+<div class="content">
 <main id="main">
 {% include "_status.html" %}
 {% block content %}{% endblock %}
 </main>
+<footer class="site-footer"><p class="who">Signed in as {{ user_name }}</p></footer>
+</div>
+</div>
 </body>
 </html>

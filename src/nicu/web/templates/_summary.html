@@ -1,6 +1,6 @@
 {% set sm = vm.summary %}
 {% set r = summary_info(key) %}
-<section id="summary" class="panel summary" aria-labelledby="h-summary"
+<section id="summary" class="panel summary subj-summary" aria-labelledby="h-summary"
   {%- if r.state == "running" %} hx-get="/patient/{{ key }}/summary/status" hx-trigger="every 3s" hx-target="#summary" hx-swap="outerHTML"{% endif %}>
   <h2 id="h-summary">Summary of the stay so far</h2>
   {% if sm.none_yet %}
@@ -30,19 +30,21 @@
           {% for s in it.sources %}<a href="{{ s.href }}">{{ s.label }}</a>{% if not loop.last %}<span aria-hidden="true"> &middot; </span>{% endif %}{% endfor %}</p>{% endif %}
       </li>
   {% endmacro %}
-  {% for title, items in sm.sections %}
-  {% if title in sm.folded %}
-  <details class="summary-section summary-fold">
-    <summary><h3>{{ title }}</h3></summary>
-    {{ section_items(items) }}
-  </details>
-  {% else %}
+  {% macro one_section(title, items) %}
   <div class="summary-section">
     <h3>{{ title }}</h3>
     {{ section_items(items) }}
   </div>
+  {% endmacro %}
+  {% if sm.sections %}
+  {{ one_section(sm.sections[0][0], sm.sections[0][1]) }}
+  {% if sm.sections|length > 1 %}
+  <details class="summary-rest summary-fold">
+    <summary>Show full summary</summary>
+    {% for title, items in sm.sections[1:] %}{{ one_section(title, items) }}{% endfor %}
+  </details>
   {% endif %}
-  {% endfor %}
+  {% endif %}
   {% if sm.last_attempt_failed %}<p class="status-note">The latest attempt did not produce a summary; showing the last good one.</p>{% endif %}
   {% if r.state == "running" %}
   <p class="status-note">Writing the summary... this can take a minute</p>
