@@ -19,7 +19,8 @@ DEFAULT_CONFIG = Path.home() / "Library/Application Support/nicu-dashboard/confi
 # Non-sensitive config keys. `client_auth` is an enum; patient `key`s must not be names
 # (README) because they appear in probe output that is shared.
 PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir", "client_auth", "key", "tls_cert", "tls_key",
-               "timezone", "ai", "model", "max_notes_per_run", "max_usd_per_run", "max_workers"}
+               "timezone", "ai", "model", "max_notes_per_run", "max_usd_per_run", "max_workers",
+               "role"}  # role is an enum ("parent"/"family"): a common word, not a secret
 EMAIL_ALLOW = {"example.com", "example.org", "users.noreply.github.com", "anthropic.com"}
 EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 ADDRESS_RE = re.compile(
@@ -37,6 +38,13 @@ class Violation:
 def _walk(node, label=""):
     """Yield (key label, leaf value) for every scalar in a parsed TOML tree."""
     if isinstance(node, dict):
+        if label == "web.users":
+            # Keys are real emails: label by position (output never carries them) and treat
+            # each email itself as a sensitive value.
+            for i, (email, v) in enumerate(node.items()):
+                yield f"web.users[{i}].email", email
+                yield from _walk(v, f"web.users[{i}]")
+            return
         for k, v in node.items():
             if k in PUBLIC_KEYS:
                 continue

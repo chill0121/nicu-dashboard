@@ -177,3 +177,22 @@ def test_example_placeholder_coordinates_are_not_sensitive(tmp_path):
     ex = tmp_path / "ex.toml"
     ex.write_text("[context]\nhospital_lat = 12.34\nhospital_lon = -56.78\n")
     assert pc.config_values([p], ex) == {}
+
+
+def test_web_users_labels_hide_emails_and_roles_are_not_secrets(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        '[web.users."zz.person@example.com"]\nname = "Zed Person"\nrole = "parent"\n'
+        '[web.users."yy.person@example.com"]\nname = "Yan Person"\nrole = "family"\n'
+    )
+    values = pc.config_values([cfg])
+    labels = " ".join(values.values())
+    assert "example.com" not in labels and "zz.person" not in labels  # no email in any label
+    assert "parent" not in values and "family" not in values  # role words are public
+    assert "zz.person@example.com" in values  # but the emails and names are sensitive
+    assert "Zed Person" in values
+    files = {"docs/x.md": "A parent and a family member can sign in."}
+    assert pc.find_violations(files, values) == []
+    leak = {"docs/x.md": "contact zz.person@example.com"}
+    found = pc.find_violations(leak, values)
+    assert found and all("example.com" not in v.kind for v in found)
