@@ -2,7 +2,7 @@
 {% set r = summary_info(key) %}
 <section id="summary" class="panel summary subj-summary" aria-labelledby="h-summary"
   {%- if r.state == "running" %} hx-get="/patient/{{ key }}/summary/status" hx-trigger="every 3s" hx-target="#summary" hx-swap="outerHTML"{% endif %}>
-  <h2 id="h-summary">Summary of the stay so far</h2>
+  <h2 id="h-summary">Stay summary</h2>
   {% if sm.none_yet %}
   <p class="muted">No summary yet. The first one appears after the next daily run.</p>
   <p class="summary-disclaimer"><strong>Not medical advice. Ask the care team.</strong></p>

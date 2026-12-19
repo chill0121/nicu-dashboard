@@ -101,10 +101,16 @@ def config_values(paths: list[Path], example: Path | None = None) -> dict[str, s
     return values
 
 
+# Purely alphabetic values (a name: letters, with single spaces, hyphens or apostrophes between
+# words) are matched as whole words, so "Ashe" does not flag "washed". Everything else (emails,
+# domains, addresses, ids, dates, coordinates) keeps substring matching.
+NAME_RE = re.compile(r"[^\W\d_]+(?:[ '\u2019-][^\W\d_]+)*")
+
+
 def _matches(value: str, lowered_text: str) -> bool:
-    """Values under 4 chars match whole words only (so "Mia" skips "anemia")."""
-    if len(value) < 4:
-        return re.search(rf"\b{re.escape(value.lower())}\b", lowered_text) is not None
+    """Names and values under 4 chars match whole words; other values match as substrings."""
+    if len(value) < 4 or NAME_RE.fullmatch(value):
+        return re.search(rf"(?<![^\W_]){re.escape(value.lower())}(?![^\W_])", lowered_text) is not None
     return value.lower() in lowered_text
 
 

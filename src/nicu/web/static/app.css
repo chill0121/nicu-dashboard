@@ -28,6 +28,8 @@
   --subject-context: #4a2bd0;
   --nav-home: #3d4260;
   --focus-on-fill: #ffffff;
+  --delta-up: #17692f;
+  --delta-down: #c0201a;
   /* Type scale (rem; 16 px base). Mobile values; the large ones step up from 720 px below. */
   --font-size-xs: 0.8125rem;   /* caption, axis, tag: 13 px, the floor for anything read */
   --font-size-sm: 0.9375rem;   /* secondary data, previews */
@@ -87,11 +89,16 @@
     --subject-context: #896ef7;
     --nav-home: #c9cde4;
     --focus-on-fill: #0f111a;
+    --delta-up: #4cd97b;
+    --delta-down: #ff8a80;
   }
 }
 * { box-sizing: border-box; }
 html {
   -webkit-text-size-adjust: 100%; scroll-behavior: auto;
+  /* The page can never be wider than the phone: a wider page makes a mobile browser lay a fixed
+     element out against a wider layout viewport. clip (not hidden) keeps position: sticky working. */
+  overflow-x: clip;
   scroll-padding-top: calc(var(--stick-total) + var(--space-3));
   scroll-padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + var(--space-3));
 }
@@ -103,6 +110,7 @@ body {
   font-size: var(--font-size-md);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
+  overflow-x: clip;
 }
 a { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .nav-item, .jump a, .tile h2 a, a.tag, .button { text-decoration: none; }
@@ -144,11 +152,12 @@ h1, h2 { font-family: var(--font-display); font-weight: 600; }
    filled, has an accent bar and a check, and bold text (not colour alone). */
 .sidenav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 12;
+  transform: translateZ(0); /* its own compositing layer, so it never rides along with the page */
   background: var(--color-surface); border-top: 1px solid var(--color-outline);
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .side-title { display: none; }
-.side-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.side-list { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .side-list li { min-width: 0; display: flex; }
 .icon {
   flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor;
@@ -189,7 +198,9 @@ body::before {
   content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top);
   background: var(--color-bg); z-index: 11; pointer-events: none;
 }
-.content { padding: 0 env(safe-area-inset-right) calc(var(--tab-h) + env(safe-area-inset-bottom) + var(--space-3)) env(safe-area-inset-left); }
+/* Grid and flex children may shrink below their content, so nothing widens the page. */
+.shell { min-width: 0; }
+.content { min-width: 0; padding: 0 env(safe-area-inset-right) calc(var(--tab-h) + env(safe-area-inset-bottom) + var(--space-3)) env(safe-area-inset-left); }
 /* A note page is a child of its twin: the "Note" tag and a twin bead in the page header. */
 .note-kicker { display: flex; align-items: center; gap: var(--space-2); }
 @media (min-width: 720px) {
@@ -314,7 +325,7 @@ h1.page-title, .panel h1 { font-size: var(--font-size-page); font-weight: 800; l
 .cards .card { margin-bottom: 0; }
 .card { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .card-head h2, .section > h2 {
-  display: flex; align-items: center; font-size: var(--font-size-section); letter-spacing: -0.005em;
+  display: flex; flex-wrap: wrap; align-items: center; font-size: var(--font-size-section); letter-spacing: -0.005em;
 }
 .card-head h2 { color: var(--twin-text); }
 .card-head-sub { margin-left: 0.35em; color: var(--color-muted); font-family: var(--font-stack); font-weight: 400; font-size: var(--font-size-sm); }
@@ -450,7 +461,7 @@ svg { max-width: 100%; height: auto; }
 }
 
 /* Detail page: open sections. A subject colour is only a small mark in the heading. */
-.panel > h2:first-child { font-size: var(--font-size-section); letter-spacing: -0.005em; margin-bottom: var(--space-3); display: flex; align-items: center; }
+.panel > h2:first-child { font-size: var(--font-size-section); letter-spacing: -0.005em; margin-bottom: var(--space-3); display: flex; flex-wrap: wrap; align-items: center; }
 .panel[class*="subj-"] > h2:first-child::before {
   content: ""; flex: none; width: 0.5em; height: 0.5em; margin-right: 0.5em;
   border-radius: 2px; background: var(--subject);
@@ -501,7 +512,7 @@ svg { max-width: 100%; height: auto; }
 /* Anchors land below the strip through html scroll-padding-top alone; a scroll-margin-top here would add to it. */
 .panel.is-empty p { margin: 0; }
 .sections {
-  position: sticky; top: var(--top-sticky); z-index: 10;
+  position: sticky; top: var(--top-sticky); z-index: 10; min-width: 0;
   margin: 0 calc(-1 * var(--space-4)) var(--space-4); padding: 0 var(--space-4);
   background: var(--color-bg); border-bottom: 1px solid var(--color-border);
 }
@@ -650,11 +661,11 @@ svg { max-width: 100%; height: auto; }
 @media (min-width: 720px) {
   :root { --font-size-page: 2.25rem; --font-size-mast: 4rem; --font-size-xl: 2.5rem; }
 }
-.panel > h2 .tag, .card-head h2 .tag { margin-left: var(--space-2); font-size: var(--font-size-xs); }
+.panel > h2 .tag, .card-head h2 .tag { margin-left: var(--space-2); font-size: var(--font-size-xs); white-space: normal; }
 .banner { margin-bottom: var(--space-5); }
 /* A narrow tile (two tiles side by side from 720 px) stacks its stats so the weight never wraps. */
 @container (max-width: 300px) {
-  .stats { grid-template-columns: minmax(0, 1fr); grid-template-areas: "w" "f" "b"; }
+  .stats, .keyfacts .stats { grid-template-columns: minmax(0, 1fr); grid-template-areas: "w" "f" "b"; }
 }
 .stat.subj-growth .stat-value:not(.is-empty) { white-space: nowrap; }
 
@@ -671,3 +682,12 @@ svg { max-width: 100%; height: auto; }
 .lboz-line { margin: 0 0 var(--space-1); }
 .lboz-line .lboz { font-size: var(--font-size-sm); }
 .lboz-cell { display: block; }
+
+/* Change since the last weight (overview tile and detail key facts). The user chose colour-coded
+   arrows for this one element (see palette.md): the shape and the words carry the direction, the
+   colour is a second cue. Never used for anything else. */
+.delta { display: inline-flex; align-items: center; gap: 0.4em; font-weight: 600; }
+.delta svg { flex: none; width: 0.8em; height: 0.8em; fill: currentColor; }
+.delta-up { color: var(--delta-up); }
+.delta-down { color: var(--delta-down); }
+.delta-flat { color: var(--color-muted); }

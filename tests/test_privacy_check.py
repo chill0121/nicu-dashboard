@@ -60,9 +60,42 @@ def test_short_values_match_whole_words_only():
     assert len(pc.find_violations({"a": "(MIA)"}, vals)) == 1
 
 
-def test_four_char_values_still_substring_match():
-    vals = {"Rose": "patients[0].label"}
-    assert len(pc.find_violations({"a": "primrose"}, vals)) == 1
+def test_four_char_non_alphabetic_values_still_substring_match():
+    # Ids, domains and the like (anything that is not purely letters) match as substrings.
+    vals = {"ab12cd": "x.id", "team.test": "x.host"}
+    assert len(pc.find_violations({"a": "xxab12cdxx"}, {"ab12cd": "x.id"})) == 1
+    assert len(pc.find_violations({"a": "https://sub.team.test/path"}, {"team.test": "x.host"})) == 1
+    assert len(vals) == 2
+
+
+def test_alphabetic_values_match_whole_words_only():
+    vals = {"Quill": "patients[0].label", "Brook": "patients[1].label"}
+    for clean in ("Quilliam", "equilla", "Brooklyn", "brookside", "rebrooked", "a Brookfield road"):
+        assert pc.find_violations({"a": clean}, vals) == [], clean
+    for hit in ("Quill,", "quill.", "QUILL", "Quill's chart", "(brook)", "baby Brook", "Quill\nBrook"):
+        assert pc.find_violations({"a": hit}, vals), hit
+
+
+def test_alphabetic_multi_word_and_hyphenated_values_are_names_too():
+    vals = {"Zed Person": "web.users[0].name", "Anne-Marie": "patients[0].label"}
+    assert pc.find_violations({"a": "Zed Personable"}, vals) == []
+    assert pc.find_violations({"a": "Anne-Marietta"}, vals) == []
+    assert pc.find_violations({"a": "ask zed person today"}, vals)
+    assert pc.find_violations({"a": "Anne-Marie's"}, vals)
+
+
+def test_mixed_values_keep_substring_matching():
+    vals = {
+        "dashboard.team.test": "web.host",
+        "pat1@example.com": "web.users[0].email",
+        "Imaginary Place 7": "context.home",
+        "2026-03-04": "patients[0].birth_date",
+        "40.1234": "context.hospital_lat",
+        "ab12cd34": "tunnel.id",
+    }
+    for text in ("https://dashboard.team.test/x", "mailto:pat1@example.com.", "at imaginary place 7,",
+                 "born 2026-03-04.", "lat=40.12345", "id xab12cd34x"):
+        assert pc.find_violations({"a": text}, vals), text
 
 
 def test_birth_date_collected_as_iso(tmp_path):

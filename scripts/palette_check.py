@@ -31,6 +31,8 @@ TEXT_ON_SURFACES = (
     "subject-feeds",
     "subject-labs",
     "subject-notes",
+    "delta-up",
+    "delta-down",
 )
 # subject-context is a heading mark (a UI part): 3:1, not the 4.5:1 of text.
 UI_ON_SURFACES = ("color-border-strong", "color-outline", "twin-a", "twin-b", "subject-context")
@@ -58,6 +60,8 @@ PAIRS = (
     ("subject-context", "subject-brady"),
     ("subject-context", "subject-growth"),
     ("subject-context", "subject-summary"),
+    ("delta-up", "delta-down"),  # arrow shape and words carry direction; colour is the second cue
+    ("delta-up", "subject-growth"),
 )
 # Filled pills (current twin, Overview): the focus ring is drawn in --focus-on-fill, inside the
 # fill, so it must reach 3:1 against each fill it sits on.
@@ -215,6 +219,16 @@ MEANINGS = {
         "Subject: Getting there (indigo)",
         "drive and weather heading mark (a UI part, 3:1)",
         "ui",
+    ),
+    "delta-up": (
+        "Weight went up (arrow and text)",
+        "weight-change arrow on the overview tile and detail key facts only",
+        "text",
+    ),
+    "delta-down": (
+        "Weight went down (arrow and text)",
+        "weight-change arrow on the overview tile and detail key facts only",
+        "text",
     ),
     "nav-home": ("Overview item accent", "Overview nav item", "text"),
     "focus-on-fill": (

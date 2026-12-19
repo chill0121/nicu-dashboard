@@ -107,7 +107,7 @@ def test_none_yet_is_neutral(db):
     block = summary_block(r.text)
     assert "No summary yet. The first one appears after the next daily run." in text_of(block)
     assert "error" not in block.lower() and "failed" not in block.lower()
-    assert "Summary of the stay so far" in block
+    assert "Stay summary" in block
 
 
 def test_all_four_sections_and_every_href_resolves(db):

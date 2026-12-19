@@ -69,7 +69,7 @@ def test_bottom_bar_is_the_same_nav_and_css_toggles_the_layout(db_full):
     assert 'class="sidenav"' in html  # one landmark: bottom bar by default, sidebar from 720 px
     base = re.search(r"\.sidenav \{([^}]*)\}", CSS_CODE).group(1)
     assert "position: fixed" in base and "bottom: 0" in base and "env(safe-area-inset-bottom)" in base
-    assert re.search(r"\.side-list \{[^}]*grid-template-columns: repeat\(3", CSS_CODE)
+    assert re.search(r"\.side-list \{[^}]*grid-auto-columns: minmax\(0, 1fr\)", CSS_CODE)
     media = re.search(r"@media \(min-width: 720px\) \{\s*\.sidenav \{([^}]*)\}", CSS_CODE).group(1)
     assert "top: 0" in media and "width: calc(var(--side-w)" in media and "border-top: 0" in media
     # tap targets: tab bar item 56 px, sidebar item 48 px (both at least 44)

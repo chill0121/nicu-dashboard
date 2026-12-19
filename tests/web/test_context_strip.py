@@ -126,7 +126,7 @@ def test_page_renders_placeholder_without_fetching(db):
     assert 'hx-get="/context"' in r.text and 'hx-trigger="load"' in r.text
     assert net.calls == 0
     assert "min now" not in r.text
-    assert 'id="context"' in client.get("/patient/twin_a", headers=PARENT).text
+    assert 'id="context"' not in client.get("/patient/twin_a", headers=PARENT).text  # overview only
 
 
 def test_no_context_config_means_no_strip_and_204(db):

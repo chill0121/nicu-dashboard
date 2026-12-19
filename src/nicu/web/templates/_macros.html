@@ -8,13 +8,25 @@
 {%- if text %}<span class="lboz"><span aria-hidden="true">{{ text }}</span><span class="sr-only">, {{ words }}</span></span>{% endif -%}
 {%- endmacro %}
 
+{#- The change since the last weight: a shape (up triangle, down triangle, flat bar) in the delta
+    colour, the number beside it, and the words for screen readers. The shape is decoration. -#}
+{% macro delta(c) -%}
+{%- if c.weight_delta_dir -%}
+<span class="delta delta-{{ c.weight_delta_dir }}">
+  {%- if c.weight_delta_dir == "up" %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 1.5 11 10.5H1Z"/></svg>
+  {%- elif c.weight_delta_dir == "down" %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 10.5 1 1.5H11Z"/></svg>
+  {%- else %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M1.5 4.5h9v3h-9Z"/></svg>{% endif -%}
+  <span aria-hidden="true">{{ c.weight_delta_text }}</span><span class="sr-only">{{ c.weight_delta_words }}</span></span>
+{%- endif -%}
+{%- endmacro %}
+
 {#- The weight, brady and follow-up stats shared by the overview tile and the detail key facts. -#}
 {% macro weight_stat(c) %}
 {% call stat("Weight", "subj-growth") %}
   {% if c.weight_text == "not stated" %}<span class="stat-value is-empty">not stated</span>
   {% else %}<span class="stat-value">{{ c.weight_text }}</span>
   {% if c.weight_lboz %}<span class="stat-sub">{{ lboz(c.weight_lboz, c.weight_lboz_words) }}</span>{% endif %}
-  {% if c.weight_delta_text %}<span class="stat-sub"><span aria-hidden="true">{{ c.weight_delta_text }}</span><span class="sr-only">{{ c.weight_delta_words }}</span></span>{% endif %}
+  {% if c.weight_delta_text %}<span class="stat-sub">{{ delta(c) }}</span>{% endif %}
   {% endif %}
 {% endcall %}
 {% endmacro %}

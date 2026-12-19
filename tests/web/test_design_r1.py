@@ -107,7 +107,7 @@ def test_section_strip_chips_carry_subject_classes(db_full):  # noqa: F811
     html = make_client(conn, cfg).get("/patient/twin_a", headers=PARENT).text
     strip = re.search(r'<div class="sections">(.*?)</div>', html, re.DOTALL).group(1)
     chips = re.findall(r'<a class="(subj-[a-z]+)" href="#([a-z]+)">([^<]+)</a>', strip)
-    assert [c[2] for c in chips if c[2] != "Summary"] == [
+    assert [c[2] for c in chips if c[2] != "Stay summary"] == [
         "Follow-ups", "Growth", "Brady", "Feeds", "Labs", "Notes"]  # Summary sits after Follow-ups
     for subj, anchor, _ in chips:
         # the chip and the card it points to share one subject class

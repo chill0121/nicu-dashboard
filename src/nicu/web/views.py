@@ -128,8 +128,9 @@ class TwinCardVM:
     # Design round 2, additive: the glanceable tiles.
     weight_lboz: str = ""  # the same weight as "6 lb 15 oz" ("" when not stated)
     weight_lboz_words: str = ""  # "6 pounds 15 ounces", for screen readers
-    weight_delta_text: str = ""  # "▲ 20 g", "▼ 15 g", "no change" or ""
+    weight_delta_text: str = ""  # "20 g" or "no change" or "" (the arrow is drawn from weight_delta_dir)
     weight_delta_words: str = ""  # same, for screen readers: "up 20 g since the last weight"
+    weight_delta_dir: str = ""  # "up", "down", "flat" or ""
     brady_today_text: str = ""
     brady_24h_text: str = ""
     feed_tile_value: str = ""  # intake in the last 24 h, else the last feed, else "not stated"
@@ -463,16 +464,20 @@ def _weight_texts(g) -> tuple[str, str, list[float]]:
     return fmt_weight(g.latest.value), change, [p.value for p in g.trend_7d]
 
 
-def _weight_delta(g) -> tuple[str, str]:
-    """(short text with an arrow, words for screen readers) for the change since the last weight."""
+def _weight_delta(g) -> tuple[str, str, str]:
+    """(short text, words for screen readers, direction) for the change since the last weight.
+
+    Direction is "up", "down", "flat" or "" (no change known). The arrow is drawn by the template
+    from the direction, so the text carries only the number.
+    """
     if g.latest is None or g.change_g is None:
-        return "", ""
+        return "", "", ""
     if round(g.change_g) == 0:
-        return "no change", "no change since the last weight"
+        return "no change", "no change since the last weight", "flat"
     grams = f"{abs(g.change_g):,.0f} g"
     if g.change_g < 0:
-        return f"\u25bc {grams}", f"down {grams} since the last weight"
-    return f"\u25b2 {grams}", f"up {grams} since the last weight"
+        return grams, f"down {grams} since the last weight", "down"
+    return grams, f"up {grams} since the last weight", "up"
 
 
 def _feed_tile(conn, key: str, now: datetime) -> tuple[str, str]:
@@ -759,7 +764,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     brady_text, strip, marks, brady_has_data = _brady_full(conn, p.key, tz, now)
     bt = brady.tracker(conn, p.key, tz, now)
     b_value, b_sub, b_partial = brady_display(bt, brady_has_data)
-    delta_text, delta_words = _weight_delta(g)
+    delta_text, delta_words, delta_dir = _weight_delta(g)
     feed_value, feed_sub = _feed_tile(conn, p.key, now)
     resp_text = _resp_text(conn, p.key, now)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
@@ -833,6 +838,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         weight_lboz_words=fmt_lb_oz_words(g.latest.value if g.latest else None),
         weight_delta_text=delta_text,
         weight_delta_words=delta_words,
+        weight_delta_dir=delta_dir,
         brady_today_text=bt.today_text,
         brady_24h_text=bt.last_24h_text,
         feed_tile_value=feed_value,
