@@ -8,6 +8,8 @@ import math
 from datetime import date
 from html import escape
 
+from nicu.web.units import fmt_lb_oz
+
 _PAD = 4
 _TICK = 15  # viewBox units; at 360 px wide the chart is nearly 1:1, so 12 px or more
 
@@ -21,6 +23,12 @@ def fmt_num(v: float) -> str:
     """Display number with a thousands separator: 1543 -> "1,543", 3.5 -> "3.5"."""
     text = f"{v:,.2f}".rstrip("0").rstrip(".")
     return text
+
+
+def _lboz(v: float, unit: str) -> str:
+    """' (6 lb 15 oz)' after an absolute weight in grams (text alternatives only); else ''."""
+    text = fmt_lb_oz(v) if unit == "g" else ""
+    return f" ({text})" if text else ""
 
 
 def _finite(values: list[float]) -> list[float]:
@@ -113,13 +121,13 @@ def line_chart(
     u = escape(unit)
     first, last = pts[0], pts[-1]
     label = (
-        f"Line chart: first {_fmt(first[1])} {unit} on {first[0].isoformat()}, "
-        f"last {_fmt(last[1])} {unit} on {last[0].isoformat()}, "
+        f"Line chart: first {_fmt(first[1])} {unit}{_lboz(first[1], unit)} on {first[0].isoformat()}, "
+        f"last {_fmt(last[1])} {unit}{_lboz(last[1], unit)} on {last[0].isoformat()}, "
         f"{len(pts)} point{'s' if len(pts) != 1 else ''}"
     )
     dots = "".join(
         f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="currentColor">'
-        f"<title>{d.isoformat()}: {_fmt(v)} {u}</title></circle>"
+        f"<title>{d.isoformat()}: {_fmt(v)} {u}{_lboz(v, unit)}</title></circle>"
         for x, y, (d, v) in zip(xs, ys, pts, strict=True)
     )
     line = (
@@ -472,7 +480,7 @@ def paired_line_chart(series, *, unit: str = "g") -> str:
         marks = "".join(
             _marker(
                 slot, xs[i], ys[i],
-                f"{escape(s.label)}, day {pts[i][0]}: {escape(fmt_num(pts[i][1]))} {u}",
+                f"{escape(s.label)}, day {pts[i][0]}: {escape(fmt_num(pts[i][1]))} {u}{_lboz(pts[i][1], unit)}",
             )
             for i in shown
         )
@@ -486,10 +494,10 @@ def paired_line_chart(series, *, unit: str = "g") -> str:
             else ""
         )
         parts.append(f'<g class="twin-{slot} pair-series">{line}{marks}</g>')
-        ends.append([ys[-1], s.label, f"{fmt_num(pts[-1][1])} {unit}", xs[-1], slot])
+        ends.append([ys[-1], s.label, f"{fmt_num(pts[-1][1])} {unit}", xs[-1], slot, _lboz(pts[-1][1], unit)])
         said.append(
-            f"{s.label}: first {fmt_num(pts[0][1])} {unit} on day {pts[0][0]}, "
-            f"latest {fmt_num(pts[-1][1])} {unit} on day {pts[-1][0]}"
+            f"{s.label}: first {fmt_num(pts[0][1])} {unit}{_lboz(pts[0][1], unit)} on day {pts[0][0]}, "
+            f"latest {fmt_num(pts[-1][1])} {unit}{_lboz(pts[-1][1], unit)} on day {pts[-1][0]}"
         )
     # Direct labels at the line ends (full label, wrapped), pushed apart by their own height so
     # two close ends never overlap.
@@ -502,7 +510,7 @@ def paired_line_chart(series, *, unit: str = "g") -> str:
     if over > 0:
         for e in ends:
             e[0] -= over
-    for (y, full, val, x, slot), lines in zip(ends, blocks, strict=True):
+    for (y, full, val, x, slot, lb), lines in zip(ends, blocks, strict=True):
         lx = min(x + 12, w - 98)
         if len(lines) == 1:
             name = (
@@ -520,7 +528,7 @@ def paired_line_chart(series, *, unit: str = "g") -> str:
             )
         vy = y - 2 + _END_LH * len(lines)
         parts.append(
-            f'<g class="twin-{slot} pair-end"><title>{escape(full)}, latest {escape(val)}</title>{name}'
+            f'<g class="twin-{slot} pair-end"><title>{escape(full)}, latest {escape(val)}{escape(lb)}</title>{name}'
             f'<text class="pair-value" x="{lx:.1f}" y="{vy:.1f}" font-size="14">{escape(val)}</text>'
             "</g>"
         )

@@ -22,6 +22,7 @@ from nicu.derive.timeutil import today as local_today
 from nicu.derive.visits import NAIVE_NOW, aware_utc, last_seen
 from nicu.schedule import NOTICE_NO_KEY, has_notice, needs_login
 from nicu.summary import store as summary_store
+from nicu.web.units import fmt_lb_oz, fmt_lb_oz_words
 
 NOT_STATED = "not stated"
 NEVER = "never"
@@ -125,6 +126,8 @@ class TwinCardVM:
     idfs_history: list[IdfsPoint] = field(default_factory=list)
     feeding_main_text: str = ""
     # Design round 2, additive: the glanceable tiles.
+    weight_lboz: str = ""  # the same weight as "6 lb 15 oz" ("" when not stated)
+    weight_lboz_words: str = ""  # "6 pounds 15 ounces", for screen readers
     weight_delta_text: str = ""  # "▲ 20 g", "▼ 15 g", "no change" or ""
     weight_delta_words: str = ""  # same, for screen readers: "up 20 g since the last weight"
     brady_today_text: str = ""
@@ -213,6 +216,8 @@ class GrowthVM:
     change_text: str
     length_head_text: str
     tags: dict[str, str] = field(default_factory=dict)
+    latest_lboz: str = ""
+    latest_lboz_words: str = ""
 
 
 @dataclass(frozen=True)
@@ -824,6 +829,8 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         idfs_present=bool(idfs),
         idfs_history=idfs_history,
         feeding_main_text=feeding_main,
+        weight_lboz=fmt_lb_oz(g.latest.value if g.latest else None),
+        weight_lboz_words=fmt_lb_oz_words(g.latest.value if g.latest else None),
         weight_delta_text=delta_text,
         weight_delta_words=delta_words,
         brady_today_text=bt.today_text,
@@ -1096,6 +1103,8 @@ def build_detail(
             change_text=change_text,
             length_head_text=length_head_text,
             tags={"weight": _tag(g.latest), "length_head": length_head_tag},
+            latest_lboz=fmt_lb_oz(g.latest.value if g.latest else None),
+            latest_lboz_words=fmt_lb_oz_words(g.latest.value if g.latest else None),
         ),
         feeding=FeedingVM(
             order_text=order or NOT_STATED,

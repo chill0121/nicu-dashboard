@@ -7,6 +7,7 @@ This uses its own domain and its own tunnel, separate from any other tunnel you 
 ## 1. Domain
 1. Buy a dedicated domain at Cloudflare Registrar. Its DNS then lives in your Cloudflare account.
 2. Nothing under this domain may be left ungated. Do not host anything else on it.
+3. Before anything else, open the domain's DNS page in the Cloudflare dashboard: the domain must be **Active** and must have **no records at all**. If it already has records (another project's tunnel, for example), it is not dedicated: choose a different domain. Do not add Access or DNS changes to a domain that other things use.
 
 ## 2. Install cloudflared and create the tunnel
 Install the client first; `nicu service install --with-tunnel` refuses to run without `cloudflared` on PATH:
@@ -28,23 +29,25 @@ cloudflared tunnel list
 mkdir -p "<data_dir>/cloudflared/home"
 env HOME="<data_dir>/cloudflared/home" cloudflared tunnel login
 ```
-Pick the new domain's zone in the browser window that opens. The certificate should now be at `<data_dir>/cloudflared/home/.cloudflared/cert.pem` (verify against Cloudflare docs: check that the file exists there, and that nothing new appeared in your real `~/.cloudflared/`). Keep it out of the repo. From here on pass it explicitly with `--origincert`; the flag (or the `TUNNEL_ORIGIN_CERT` variable) belongs to the `tunnel` command, not to `login`.
+Pick the new domain's zone in the browser window that opens (the certificate is tied to the zone you pick, and `route dns` writes records into that zone; picking the wrong one puts records in the wrong place, so check which domain you clicked). The certificate should now be at `<data_dir>/cloudflared/home/.cloudflared/cert.pem` (verify against Cloudflare docs: check that the file exists there, and that nothing new appeared in your real `~/.cloudflared/`). Keep it out of the repo. From here on pass it explicitly with `--origincert`; the flag (or the `TUNNEL_ORIGIN_CERT` variable) belongs to the `tunnel` command, not to `login`.
 
 Create a named tunnel with its own credentials file, with explicit paths:
 ```fish
 cloudflared tunnel --origincert "<data_dir>/cloudflared/home/.cloudflared/cert.pem" create --credentials-file "<data_dir>/cloudflared/nicu-dashboard.json" nicu-dashboard
 ```
+**Always pass our own `--config`, and give tunnels by id.** `cloudflared tunnel ...` silently reads `~/.cloudflared/config.yml` when no `--config` is given. If another project's config is there, a command can end up using that project's tunnel (this happened: a DNS record was created pointing at the other tunnel). So from the DNS step on, every `cloudflared tunnel` command in this guide carries `--config "<data_dir>/cloudflared/config.yml"` and names the tunnel by its UUID, not its name. Write that config file (below) right after creating the tunnel, before the DNS step.
+
 The command prints the tunnel UUID; you need it below. Keep the credentials file out of the repo: anyone holding it can run your tunnel. It must be in place before the tunnel agent starts.
 
 DNS. The apex record, with the same dedicated certificate so it is created in the new domain's zone (not the zone of any other certificate):
 ```fish
-cloudflared tunnel --origincert "<data_dir>/cloudflared/home/.cloudflared/cert.pem" route dns nicu-dashboard dashboard.example.com
+cloudflared tunnel --config "<data_dir>/cloudflared/config.yml" --origincert "<data_dir>/cloudflared/home/.cloudflared/cert.pem" route dns <TUNNEL-UUID> dashboard.example.com
 ```
-Then check on the Cloudflare dashboard DNS page that the record exists in the right zone (a proxied CNAME to `<TUNNEL-UUID>.cfargotunnel.com`). The wildcard is a separate step, done in that dashboard: add a proxied CNAME record named `*` pointing to the same `<TUNNEL-UUID>.cfargotunnel.com` target. It is deliberate: `nicu check-deploy` requests a random subdomain, and it must resolve and be gated too. (Do not pass a wildcard to `route dns`.)
+The record's content must read `nicu-dashboard` (the tunnel's name) on the DNS page. If it shows any other tunnel's name, delete that record and stop. Then check on the Cloudflare dashboard DNS page of the new domain that the record exists in the right zone (a success message from `route dns` alone proves nothing: look for the record) (a proxied CNAME to `<TUNNEL-UUID>.cfargotunnel.com`). The wildcard is a separate step, done in that dashboard: add a proxied CNAME record named `*` pointing to the same `<TUNNEL-UUID>.cfargotunnel.com` target. It is deliberate: `nicu check-deploy` requests a random subdomain, and it must resolve and be gated too. (Do not pass a wildcard to `route dns`.)
 
 Finally confirm the other setup is unchanged. Run `cloudflared tunnel list` again (plain, as before): its tunnels must have the same names and ids. Your real `~/.cloudflared/` must have no new files. The new tunnel shows up with `cloudflared tunnel --origincert "<data_dir>/cloudflared/home/.cloudflared/cert.pem" list`.
 
-Copy `docs/deploy/config.example.yml` to `<data_dir>/cloudflared/config.yml` and fill it in. Use the tunnel UUID, and an absolute `credentials-file` path (no `~`, no variables). The only ingress rule that serves the app is the apex hostname, mapped to `http://127.0.0.1:8000` with `originRequest.httpHostHeader` set to the public host, so the app sees the same `Host` it is configured with. The web agent is started on port 8000, so nothing else on this Mac may use it (another local project may). The final ingress rule is `service: http_status:404`, which answers every other hostname. The standard keys are `tunnel`, `credentials-file` and `ingress`, with `originRequest.httpHostHeader` and `http_status:404` as the forms to use (verify against Cloudflare docs). The wildcard DNS record and the wildcard Access hostname exist so that Access gates every name first and cloudflared answers 404 only behind it. If the Access policy were ever missing, `nicu check-deploy` fails, because a 404 is neither a login redirect nor a Cloudflare 403.
+Copy `docs/deploy/config.example.yml` to `<data_dir>/cloudflared/config.yml` and fill it in. Use the tunnel UUID, and an absolute `credentials-file` path (no `~`, no variables). Write hostnames exactly as you will type them in the browser: no trailing dot (`dashboard.example.com`, not `dashboard.example.com.`), in the ingress rule, in `httpHostHeader` and in `public_host`. A trailing dot is a different name, so the rule never matches and every request gets the 404 rule. The only ingress rule that serves the app is the apex hostname, mapped to `http://127.0.0.1:8000` with `originRequest.httpHostHeader` set to the public host, so the app sees the same `Host` it is configured with. The web agent is started on port 8000, so nothing else on this Mac may use it (another local project may). The final ingress rule is `service: http_status:404`, which answers every other hostname. The standard keys are `tunnel`, `credentials-file` and `ingress`, with `originRequest.httpHostHeader` and `http_status:404` as the forms to use (verify against Cloudflare docs). The wildcard DNS record and the wildcard Access hostname exist so that Access gates every name first and cloudflared answers 404 only behind it. If the Access policy were ever missing, `nicu check-deploy` fails, because a 404 is neither a login redirect nor a Cloudflare 403.
 
 ## 3. Access application
 In the Zero Trust dashboard, add a self-hosted application. Menu names change, so search the Cloudflare docs for "self-hosted application" for the exact path (verify against Cloudflare docs).

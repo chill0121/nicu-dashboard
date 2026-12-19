@@ -43,6 +43,7 @@ from nicu.web.refresh import (
     default_run,
     default_summary_run,
 )
+from nicu.web.units import fmt_lb_oz, fmt_lb_oz_words
 from nicu.web.views import (
     CONTEXT_UNAVAILABLE,
     DRIVE_UNAVAILABLE,
@@ -256,6 +257,8 @@ def create_app(
         paired_scale_start=paired_scale_start,
         intake_strip=intake_strip,
         fmt_num=fmt_num,
+        lboz_text=fmt_lb_oz,
+        lboz_words=fmt_lb_oz_words,
         nav_twins=lambda: nav_twins(cfg),
         twin_slot=lambda key: twin_slot(cfg, key),
         brady_legend=BRADY_LEGEND,

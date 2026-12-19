@@ -264,3 +264,22 @@ def test_uninstall_includes_tunnel(tmp_path):
     assert manage.uninstall(_cfg(tmp_path), deps, [].append) == 0
     assert ("bootout", "pfx.tunnel") in lc.calls
     assert not (deps.agents_dir / "pfx.tunnel.plist").exists()
+
+
+def test_status_tolerates_database_without_newer_tables(tmp_path):
+    """A database made before the summaries table existed: status reads it read-only and must not crash."""
+    import sqlite3
+
+    data = tmp_path / "data"
+    data.mkdir()
+    conn = sqlite3.connect(data / "nicu.db")
+    conn.execute("CREATE TABLE sync_runs (id INTEGER PRIMARY KEY, trigger TEXT NOT NULL, "
+                 "started_at TEXT NOT NULL, finished_at TEXT, status TEXT)")
+    conn.commit()
+    conn.close()
+    deps = _deps(tmp_path, lc=FakeLaunchctl(loaded=["pfx.web", "pfx.pipeline", "pfx.summarize"]),
+                 runner=Runner(lsof_out=LSOF_OK))
+    out = []
+    assert manage.status(_cfg(tmp_path), deps, out.append) == 0
+    text = "\n".join(out)
+    assert "never" in text

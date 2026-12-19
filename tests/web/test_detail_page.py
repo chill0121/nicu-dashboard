@@ -1,4 +1,5 @@
 # ruff: noqa: F811
+import re
 from dataclasses import replace
 from datetime import date
 
@@ -28,7 +29,7 @@ def test_headers_and_charts(detail):
     assert detail.headers["cache-control"] == "no-store"
     assert "Twin A" in detail.text
     assert detail.text.count("<svg") >= 4
-    assert "Latest" in detail.text and " g on " in detail.text
+    assert "Latest" in detail.text and re.search(r" g \(\d+ (lb \d+ )?oz\) on ", detail.text)
     assert "from note" in detail.text or "measured" in detail.text
     assert detail.text.count(brady.SOURCE_NOTE) <= 2  # only for a partial none
 

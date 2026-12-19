@@ -32,6 +32,7 @@
     {% else %}
     <p class="weight-value">{{ val(card.weight_text, "weight_text") }}</p>
     {% endif %}
+    {% if card.weight_lboz %}<p class="lboz-line">{{ m.lboz(card.weight_lboz, card.weight_lboz_words) }}</p>{% endif %}
     {% if card.weight_change_text != "not stated" %}<p class="muted">{{ val(card.weight_change_text, "weight_change_text") }}</p>{% endif %}
     {% if card.trend %}<div class="spark">{{ sparkline(card.trend)|safe }}<p class="muted spark-caption">7 days</p></div>{% endif %}
     {% if card.length_head_text != "not stated" %}<p>{{ val(card.length_head_text, "length_head_text") }}</p>{% endif %}

@@ -3,11 +3,17 @@
 <div class="stat {{ subj }}"><dt>{{ label }}{% if tag %}<span class="tag">{{ tag }}</span>{% endif %}</dt><dd>{{ caller() }}</dd></div>
 {%- endmacro %}
 
+{#- A weight in pounds and ounces, secondary to the grams: seen as "6 lb 15 oz", read as "6 pounds 15 ounces". -#}
+{% macro lboz(text, words) -%}
+{%- if text %}<span class="lboz"><span aria-hidden="true">{{ text }}</span><span class="sr-only">, {{ words }}</span></span>{% endif -%}
+{%- endmacro %}
+
 {#- The weight, brady and follow-up stats shared by the overview tile and the detail key facts. -#}
 {% macro weight_stat(c) %}
 {% call stat("Weight", "subj-growth") %}
   {% if c.weight_text == "not stated" %}<span class="stat-value is-empty">not stated</span>
   {% else %}<span class="stat-value">{{ c.weight_text }}</span>
+  {% if c.weight_lboz %}<span class="stat-sub">{{ lboz(c.weight_lboz, c.weight_lboz_words) }}</span>{% endif %}
   {% if c.weight_delta_text %}<span class="stat-sub"><span aria-hidden="true">{{ c.weight_delta_text }}</span><span class="sr-only">{{ c.weight_delta_words }}</span></span>{% endif %}
   {% endif %}
 {% endcall %}

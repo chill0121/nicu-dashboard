@@ -61,6 +61,7 @@
   {% else %}
   <p class="weight-value">{{ g.latest_text }}{% if g.tags.weight %} <span class="tag">{{ g.tags.weight }}</span>{% endif %}</p>
   {% endif %}
+  {% if g.latest_lboz %}<p class="lboz-line">{{ m.lboz(g.latest_lboz, g.latest_lboz_words) }}</p>{% endif %}
   {% if g.change_text != "not stated" %}<p class="muted">{{ g.change_text }}</p>{% endif %}
   {% if g.length_head_text != "not stated" %}<p>{{ g.length_head_text }}{% if g.tags.length_head %} <span class="tag">{{ g.tags.length_head }}</span>{% endif %}</p>{% endif %}
   {% if no_charts %}
@@ -71,7 +72,7 @@
     <figure class="chart">
       <figcaption>{{ title }} ({{ unit }})</figcaption>
       {{ line_chart(pts, unit=unit)|safe }}
-      <p class="muted">{% if pts %}Latest {{ fmt_num(pts[-1][1]) }} {{ unit }} on {{ pts[-1][0].isoformat() }}{% else %}not stated{% endif %}</p>
+      <p class="muted">{% if pts %}Latest {{ fmt_num(pts[-1][1]) }} {{ unit }}{% if unit == "g" and lboz_text(pts[-1][1]) %} ({{ lboz_text(pts[-1][1]) }}){% endif %} on {{ pts[-1][0].isoformat() }}{% else %}not stated{% endif %}</p>
       {% if pts %}{% set lo = pts|map(attribute=1)|min %}{% if lo != (pts|map(attribute=1)|max) %}<p class="muted">Scale starts at {{ fmt_num(lo) }} {{ unit }}, not 0</p>{% endif %}{% endif %}
     </figure>
     {% endfor %}

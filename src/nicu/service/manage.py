@@ -8,6 +8,7 @@ host zone) comes in through `Deps`, so tests use fakes and a temp directory.
 import os
 import re
 import shutil
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -190,6 +191,15 @@ def _last_summary(conn) -> datetime | None:
     return best
 
 
+def _safe(fn, conn):
+    """A database written before a table existed (status opens it read-only, with no
+    schema work) has no rows to report: treat a missing table as 'never'."""
+    try:
+        return fn(conn)
+    except sqlite3.OperationalError:
+        return None
+
+
 def check_bind(run: Runner, port: int = SERVER_PORT) -> tuple[str, bool]:
     """(message, ok). Fails when any listener on the port is bound beyond 127.0.0.1."""
     unavailable = f"server port {port}: bind check unavailable (lsof failed)", False
@@ -218,7 +228,7 @@ def status(cfg, deps: Deps, out: Out) -> int:
     conn = connect_readonly(cfg.data_dir)
     last = {}
     if conn is not None:
-        last = {"pipeline": last_good_sync(conn), "summarize": _last_summary(conn)}
+        last = {"pipeline": _safe(last_good_sync, conn), "summarize": _safe(_last_summary, conn)}
         conn.close()
     failed = False
     for name in ALL_NAMES:

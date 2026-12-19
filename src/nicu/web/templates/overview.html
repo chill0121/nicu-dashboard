@@ -38,7 +38,7 @@
         <caption class="sr-only">Weight in grams by day since birth</caption>
         <thead><tr><th scope="col">Day</th>{% for s in vm.pair %}<th scope="col">{{ s.label }}</th>{% endfor %}</tr></thead>
         <tbody>{% for day, vals in paired_rows(vm.pair) %}
-          <tr><th scope="row">{{ day }}</th>{% for v in vals %}<td>{% if v is none %}-{% else %}{{ fmt_num(v) }} g{% endif %}</td>{% endfor %}</tr>{% endfor %}
+          <tr><th scope="row">{{ day }}</th>{% for v in vals %}<td>{% if v is none %}-{% else %}{{ fmt_num(v) }} g{% if lboz_text(v) %}<span class="lboz-cell">{{ m.lboz(lboz_text(v), lboz_words(v)) }}</span>{% endif %}{% endif %}</td>{% endfor %}</tr>{% endfor %}
         </tbody>
       </table>
     </details>

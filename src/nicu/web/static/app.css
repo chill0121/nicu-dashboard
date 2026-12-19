@@ -665,3 +665,9 @@ svg { max-width: 100%; height: auto; }
 .login-notice .login-notice-who, .login-notice .login-notice-cmd { font-size: var(--font-size-sm); color: var(--color-muted); }
 .login-notice .status-icon { color: var(--color-alert); }
 .login-notice code { overflow-wrap: anywhere; }
+
+/* Pounds and ounces beside an absolute weight in grams: smaller, muted, never split across lines. */
+.lboz { color: var(--color-muted); font-size: var(--font-size-xs); font-weight: 400; white-space: nowrap; }
+.lboz-line { margin: 0 0 var(--space-1); }
+.lboz-line .lboz { font-size: var(--font-size-sm); }
+.lboz-cell { display: block; }

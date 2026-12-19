@@ -269,7 +269,7 @@ def test_detail_states_baseline_and_thousands(db):
     conn, cfg = db
     t = text_of(get(conn, cfg, "/patient/twin_a").text)
     assert re.search(r"Scale starts at [\d,.]+ g, not 0", t)
-    assert re.search(r"Latest [\d]{1,3},\d{3} g on", t)
+    assert re.search(r"Latest [\d]{1,3},\d{3} g \(\d+ (lb \d+ )?oz\) on", t)
 
 
 # 11 -----------------------------------------------------------------------------------
