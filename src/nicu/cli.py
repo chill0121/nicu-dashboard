@@ -73,6 +73,15 @@ def _parser() -> argparse.ArgumentParser:
     explore.add_argument("--model", default=notes.MODEL)
     explore.add_argument("--yes", action="store_true", help="send the notes (default: estimate)")
     explore.add_argument("--patient", default=None)
+    ev = sub.add_parser(
+        "eval-extract", help="score note extraction on invented notes (never the real data)"
+    )
+    ev.add_argument("--yes", action="store_true", help="make the paid calls (default: estimate)")
+    ev.add_argument("--model", default=notes.MODEL)
+    ev.add_argument("--runs", type=int, default=1, choices=range(1, 6), metavar="1-5")
+    ev.add_argument("--max-usd", type=float, default=1.0)
+    ev.add_argument("--rescore", type=Path, default=None, help="score a saved answers file, free")
+    ev.add_argument("--show-holdout", action="store_true")
     report = sub.add_parser("notes-report", help="counts-only report of stored note extractions")
     report.add_argument("--model", default=notes.MODEL)
     report.add_argument("--patient", default=None)
@@ -912,12 +921,45 @@ def _cmd_context_key(args) -> int:
     return 0
 
 
+def _cmd_eval_extract(args) -> int:
+    """Invented notes only, so answers may be printed. Loads no config and opens no real data."""
+    from nicu.evals import extract_run
+    from nicu.evals.extract_cases import CASES
+
+    if args.rescore is not None:
+        saved = json.loads(args.rescore.read_text())
+        print(extract_run.format_report(saved, CASES, show_holdout=args.show_holdout))
+        return 0
+    print(f"calls: {len(CASES) * args.runs} ({len(CASES)} invented notes)")
+    print(f"estimated cost: ${extract_run.estimate(CASES, args.model, args.runs):.2f}, "
+          f"never more than ${args.max_usd:.2f}")
+    if not args.yes:
+        print("Re-run with --yes to send them.")
+        return 0
+    try:
+        key = notes.resolve_api_key()
+    except Exception as exc:  # noqa: BLE001 - class name only
+        print(f"Could not read the API key ({type(exc).__name__}).")
+        return 1
+    if key is None:
+        print("No API key: set ANTHROPIC_API_KEY or store it in the Keychain.")
+        return 2
+    path = extract_run.run(notes.make_anthropic_client(key), args.model, CASES, runs=args.runs,
+                           max_usd=args.max_usd, out_dir=Path("out/extract-eval"), progress=print)
+    print(f"answers saved: {path}")
+    saved = json.loads(path.read_text())
+    print(extract_run.format_report(saved, CASES, show_holdout=args.show_holdout))
+    return 0 if set(saved["status"]) == {"ok"} else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "context-key":
         return _cmd_context_key(args)
     if args.command == "synthetic":
         return _cmd_synthetic(args)
+    if args.command == "eval-extract":
+        return _cmd_eval_extract(args)
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:

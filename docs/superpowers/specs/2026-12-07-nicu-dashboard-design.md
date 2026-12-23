@@ -491,3 +491,12 @@ Where this section differs from the sections above, **this section wins**.
 - **Partial syncs** show the update time and name only the twin that was missed.
 - **Dated follow-ups** stay listed through their date, even when reviewed (amends §6.5). Open items come first.
 - **Overview order:** follow-up banner, both twins' tiles, weight chart, details. A tile is two by two: weight, feeding, breathing, bradycardia. The follow-up count is only in the banner, which names the twin.
+
+## 13. Extraction test set (2026-12-22)
+
+`nicu eval-extract` scores note extraction on 32 invented notes with answer keys (`src/nicu/evals/`). It uses the real prompt, runner and quote guard with a throwaway database, and never opens the real one or its config.
+
+- Without `--yes` it only prints the estimate. `--max-usd` (default 1.00) caps a run.
+- Answers are saved in `out/extract-eval/` (not in git). `--rescore FILE` scores them again for free.
+- Run it before and after every prompt or model change. Change the prompt only against the tuning cases; the held-out cases show whether an improvement is general, and their failures are printed only with `--show-holdout`.
+- New cases are invented from scratch, never edited from a real note.
