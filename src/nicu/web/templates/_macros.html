@@ -27,6 +27,7 @@
   {% else %}<span class="stat-value">{{ c.weight_text }}</span>
   {% if c.weight_lboz %}<span class="stat-sub">{{ lboz(c.weight_lboz, c.weight_lboz_words) }}</span>{% endif %}
   {% if c.weight_delta_text %}<span class="stat-sub">{{ delta(c) }}</span>{% endif %}
+  {% if c.weight_when_text %}<span class="stat-sub">{{ c.weight_when_text }}</span>{% endif %}
   {% endif %}
 {% endcall %}
 {% endmacro %}

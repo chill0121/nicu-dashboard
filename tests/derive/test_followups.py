@@ -373,3 +373,47 @@ def test_followup_repr_hides_the_quote(conn):
     text = repr(item) + str(item)
     assert "SECRET" not in text and "secret" not in text
     assert item.dedupe_key in text
+
+
+# --- dated items ---------------------------------------------------------------------
+def shown(conn, now=NOW):
+    return visible(compute(conn, "a", LA, now), now)
+
+
+def test_reviewed_dated_item_stays_until_its_date_passes(conn):
+    add_event(conn, "d1", "2026-01-19T10:00:00Z", "test_planned", quote="Eye exam booked 1/27")
+    (item,) = compute(conn, "a", LA, NOW)
+    assert item.due.day.isoformat() == "2026-01-27"
+    mark_reviewed(conn, item.dedupe_key, "a", "p", NOW)
+    (kept,) = shown(conn, datetime(2026, 1, 28, 7, 0, tzinfo=UTC))  # 11 PM on Jan 27, local
+    assert kept.reviewed
+    assert shown(conn, datetime(2026, 1, 28, 9, 0, tzinfo=UTC)) == []
+
+
+def test_unreviewed_dated_item_stays_when_notes_stop_repeating_it(conn):
+    add_event(conn, "d1", "2026-01-10T10:00:00Z", "test_planned", quote="Eye exam booked 1/27")
+    assert len(shown(conn)) == 1
+    assert shown(conn, NOW + timedelta(days=10)) == []
+
+
+def test_same_dated_quote_under_two_categories_is_one_item(conn):
+    add_event(conn, "d1", "2026-01-19T10:00:00Z", "test_planned", quote="Eye exam booked 1/27")
+    add_event(conn, "d2", "2026-01-20T10:00:00Z", "other", quote="Eye exam booked 1/27.")
+    (item,) = shown(conn)
+    mark_reviewed(conn, item.dedupe_key, "a", "p", NOW)
+    (item,) = shown(conn)
+    assert item.reviewed
+
+
+def test_different_appointments_on_one_day_stay_separate(conn):
+    add_event(conn, "d1", "2026-01-19T10:00:00Z", "test_planned", quote="Eye exam booked 1/27")
+    add_event(conn, "d1", "2026-01-19T10:00:00Z", "other", quote="Lactation visit 1/27")
+    assert len(shown(conn)) == 2
+
+
+def test_review_made_before_entities_were_decoded_still_counts(conn):
+    old = followups.quote_key("Eye exam (&lt;32 weeks)")
+    mark_reviewed(conn, f"note:a:test_planned:{old}", "a", "p", NOW)
+    add_event(conn, "d1", "2026-01-20T10:00:00Z", "test_planned", quote="Eye exam (<32 weeks)")
+    (item,) = compute(conn, "a", LA, NOW)
+    assert item.reviewed

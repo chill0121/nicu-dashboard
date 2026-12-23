@@ -314,3 +314,14 @@ def test_runner_output_feeds_rebuild(tmp_path):
                    max_usd=1.0, now=lambda: T1)
     counts = rebuild_fact_tables(conn, "twin_a")
     assert counts["feeds"] == 1 and counts["measurements"] == 2 and counts["visits"] == 1
+
+
+def test_quotes_are_stored_without_html_entities(conn):
+    add_note(conn, "d1", text="Will qualify for eye exam (<32 weeks), booked.")
+    add_facts(conn, "d1", payload(
+        feeds=[], measurements=[], brady_events=[], respiratory_support=None,
+        events=[{"category": "test_planned", "needs_followup": True,
+                 "quote": "Will qualify for eye exam (&lt;32 weeks)"}]))
+    rebuild_fact_tables(conn, "twin_a")
+    assert [r["quote"] for r in dump(conn, "note_events")] == [
+        "Will qualify for eye exam (<32 weeks)"]

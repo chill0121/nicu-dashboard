@@ -479,3 +479,14 @@ Only close family and the parents will have access. **Everyone** who passes Clou
 | Daily AI summary of the whole stay on the detail page | Parents |
 | Summary input is the verified timeline plus recent notes, not all notes | Builder's recommendation (open to change) |
 | Summary runs 7:30 AM PT, with a regenerate button | Builder's recommendation (open to change) |
+
+## 12. Revisions after the data review (2026-12-22)
+
+Where this section differs from the sections above, **this section wins**.
+
+- **Phone first:** the dashboard is mostly read on a phone. Judge every change at 390 px first.
+- **Repeated weights:** a note weight equal to the last charted one from an earlier day is not a new measurement. The weight always shows when it was charted.
+- **24 h intake** names the note it came from, and is called an older note after 36 hours.
+- **"New" results** are those first seen in the last 24 hours (replaces "since the previous sync", §6.7).
+- **Partial syncs** show the update time and name only the twin that was missed.
+- **Dated follow-ups** stay listed through their date, even when reviewed (amends §6.5). Open items come first.

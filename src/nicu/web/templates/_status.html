@@ -9,7 +9,7 @@
   {% elif failed %}
   <p class="status-line"><span class="status-icon" aria-hidden="true">&#9888;</span> Update failed.
     {% if status.last_success_text %}Last successful update: {{ status.updated_at_text }}.{% else %}No successful update yet.{% endif %}</p>
-  {% elif status.run_state == "ok" %}
+  {% elif status.run_state in ("ok", "partial") %}
   <p class="status-line"><span class="status-icon" aria-hidden="true">&#10003;</span> Updated {{ status.updated_at_text.split(" · ")[0] }}{% if " · " in status.updated_at_text %}<span class="status-abs"> · {{ status.updated_at_text.split(" · ")[1] }}</span>{% endif %}</p>
   {% else %}
   <p class="status-line"><span class="status-icon" aria-hidden="true">&#9675;</span> Updated never</p>
@@ -26,6 +26,9 @@
   <p class="status-note">The numbers below may be out of date.
     {% if is_parent %}Try Refresh, or ask the care team.{% else %}Ask a parent to refresh.{% endif %}</p>
   {% endif %}
+  {% if r.state != "running" %}{% for label, when in status.behind %}
+  <p class="status-note">{{ label }} was not updated{% if when == "never" %} yet{% else %} this time. Last update: {{ when }}{% endif %}.</p>
+  {% endfor %}{% endif %}
   {% if status.key_missing and r.state != "running" %}
   <p class="status-note">{% if is_parent %}The last update could not read new notes: the Anthropic key is missing or unreadable. On the host computer, check the key stored for <code>nicu</code>.{% else %}Newer notes have not been read yet.{% endif %}</p>
   {% endif %}

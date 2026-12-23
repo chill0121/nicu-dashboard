@@ -22,7 +22,7 @@ facts-v2 rules (task 14a):
   each number in the quote (after its word when the word is there).
 - Feeding order: every number stated with its unit (cal, mL, min, mL/kg/day, q<N>h or
   every N hours); a unit-less per-feed volume only in the exact order-line pattern
-  "; <N>; Infuse Over (min): <M>".
+  "; <N>; Infuse Over (min): <M>", with an optional "Every <H> Hrs;" between them.
 - Intake: the quote says "total"; numbers in the quote; for "A(B)" cell pairs the total
   and mL/kg must be one pair.
 - Brady: brady_status none_reported needs brady_none_quote verbatim in the note with a
@@ -211,7 +211,8 @@ _BARE_VOLUME = re.compile(
     r"(?<![\d.,:/])(\d+(?:\.\d+)?)(?![\d.,:/])\s*;?\s*infuse\s+over\b"
 )
 _ORDER_LINE = re.compile(
-    r";\s*(\d+(?:\.\d+)?)\s*;\s*infuse over \(min\):\s*(\d+(?:\.\d+)?)(?![\d.,:/])"
+    r";\s*(\d+(?:\.\d+)?)\s*;(?:\s*every\s+\d+(?:\.\d+)?\s*(?:hours|hour|hrs|hr|h)\s*;)?"
+    r"\s*infuse over \(min\):\s*(\d+(?:\.\d+)?)(?![\d.,:/])"
 )
 _INTERVAL = re.compile(
     r"(?<![a-z])q\s*(\d+(?:\.\d+)?)(?:\s*(?:hours|hour|hrs|hr|h))?(?![a-z0-9.,:/])"

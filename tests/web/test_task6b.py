@@ -293,7 +293,7 @@ def test_feeding_wording_and_no_idfs_explainer(empty):
     conn, cfg = empty
     _add_feeding(conn)
     c = build_overview(conn, cfg, NOW).cards[0]
-    assert "intake 328 mL in the last 24 h (226.7 mL/kg/day)" in c.feeding_text
+    assert "intake 328 mL in 24 h (226.7 mL/kg/day), note " in c.feeding_text
     assert "Feeding-skills score (IDFS): readiness 1, quality 4, as written in the notes" in c.feeding_text
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert "what is this?" not in html and "not simply better" not in html

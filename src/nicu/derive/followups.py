@@ -25,10 +25,14 @@ high/low direction; a day with an HH or LL flag reads "Critical lab flagged: ...
 Visibility (`visible`): lab days only for the last 3 local days (FollowUp.visible_until,
 set by compute in the configured zone); unreviewed note items only while a note of the
 last 3 days still contains them (last_seen_at); reviewed items disappear 3 days after
-review. Computed items stay until reviewed.
+review. Computed items stay until reviewed. A note item whose quote names an upcoming date
+(nicu.derive.duedate) stays through that date even when reviewed ("seen" is not "done") or no
+longer repeated; the same dated quote under several categories shows once, as reviewed when
+any copy was.
 """
 
 import hashlib
+import html
 import re
 import sqlite3
 from dataclasses import dataclass, replace
@@ -36,6 +40,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from nicu.derive.duedate import DueDate, find_due
 from nicu.derive.growth import daily_points
 from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import local_day, today
@@ -87,6 +92,8 @@ class FollowUp:
     reviewed_at: str | None
     last_seen_at: str | None = None  # note items: latest note containing it; labs: latest lab
     visible_until: str | None = None  # lab days: UTC instant the day leaves the 3-day window
+    due: DueDate | None = None  # note items: the upcoming date the quote names
+    keep_until: str | None = None  # UTC instant the due date ends (configured zone)
 
     def __repr__(self) -> str:
         return (f"FollowUp(dedupe_key={self.dedupe_key!r}, source={self.source!r}, "
@@ -146,7 +153,14 @@ def quote_key(quote: str | None) -> str:
     return hashlib.sha1(norm.encode()).hexdigest()[:12]
 
 
-def _note_items(conn: sqlite3.Connection, key: str) -> list[FollowUp]:
+def _escaped_key(it: FollowUp, key: str) -> str | None:
+    """The key a note item had while quotes were stored with HTML entities ("&lt;")."""
+    if it.source != "note" or not it.quote:
+        return None
+    return f"note:{key}:{it.category}:{quote_key(html.escape(it.quote, quote=False))}"
+
+
+def _note_items(conn: sqlite3.Connection, key: str, tz: str) -> list[FollowUp]:
     seen: dict[str, list[sqlite3.Row]] = {}
     rows = conn.execute(
         "SELECT doc_id, at, category, quote FROM note_events "
@@ -161,10 +175,13 @@ def _note_items(conn: sqlite3.Connection, key: str) -> list[FollowUp]:
         first, latest = group[0], group[-1]
         cat = first["category"]
         label = CATEGORY_LABELS.get(cat, CATEGORY_LABELS["other"])
+        due = find_due(latest["quote"], local_day(latest["at"], tz))
+        end = due and datetime.combine(due.last_day + timedelta(days=1), time(), ZoneInfo(tz))
         out.append(
             FollowUp(
                 dedupe_key, "note", cat, label, first["at"], latest["doc_id"],
                 latest["quote"], False, None, None, last_seen_at=latest["at"],
+                due=due, keep_until=end.astimezone(UTC).isoformat() if end else None,
             )
         )  # fmt: skip
     return out
@@ -201,7 +218,7 @@ def compute(
     """
     items = (
         _lab_items(conn, key, tz)
-        + _note_items(conn, key)
+        + _note_items(conn, key, tz)
         + _weight_items(conn, key, tz, now)
     )
     review = {
@@ -213,7 +230,7 @@ def compute(
     }
     out = []
     for it in items:
-        r = review.get(it.dedupe_key)
+        r = review.get(it.dedupe_key) or review.get(_escaped_key(it, key))
         if r is not None:
             it = replace(
                 it,
@@ -237,16 +254,35 @@ def mark_reviewed(
         )
 
 
+def _upcoming(i: FollowUp, now: datetime) -> bool:
+    return i.keep_until is not None and now < _instant(i.keep_until)
+
+
+def _merge_dated(items: list[FollowUp], now: datetime) -> list[FollowUp]:
+    """One item per upcoming date and quote: a reviewed copy wins, else the first listed."""
+    best: dict[tuple, FollowUp] = {}
+    for i in items:
+        if _upcoming(i, now):
+            k = (i.due, quote_key(i.quote))
+            if k not in best or (i.reviewed and not best[k].reviewed):
+                best[k] = i
+    kept = {i.dedupe_key for i in best.values()}
+    return [i for i in items if not _upcoming(i, now) or i.dedupe_key in kept]
+
+
 def visible(items: list[FollowUp], now: datetime) -> list[FollowUp]:
     """Apply the visibility rules (module docstring). Order is kept."""
     now = _utc(now)
+    items = _merge_dated(items, now)
     reviewed_cutoff = now - timedelta(days=REVIEWED_VISIBLE_DAYS)
     note_cutoff = now - timedelta(days=NOTE_VISIBLE_DAYS)
     out = []
     for i in items:
         if i.visible_until is not None and now >= _instant(i.visible_until):
             continue
-        if i.reviewed:
+        if _upcoming(i, now):
+            pass
+        elif i.reviewed:
             if i.reviewed_at is not None and _instant(i.reviewed_at) < reviewed_cutoff:
                 continue
         elif (

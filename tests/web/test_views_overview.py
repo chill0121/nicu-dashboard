@@ -242,7 +242,7 @@ def test_resp_results_and_notable(tmp_path):
     conn.commit()
     c = card(build_overview(conn, cfg, NOW), "twin_a")
     assert "high flow" in c.resp_text.lower()
-    assert c.new_results_text == "none new since the last update"  # Task 7b definition
+    assert c.new_results_text == "none new in the last 24 h"
     assert "Transfusion" in c.notable_text and "yesterday" in c.notable_text
     assert "secret quote" not in c.notable_text
     b = card(build_overview(conn, cfg, NOW), "twin_b")

@@ -251,7 +251,7 @@ h1.page-title, .panel h1 { font-size: var(--font-size-page); font-weight: 800; l
 .status-failed .status-line { white-space: normal; color: var(--color-text); font-weight: 600; padding-block: var(--space-1); }
 .status-failed .status-icon { color: var(--color-critical); }
 .status-failed .status-note { font-weight: 400; color: var(--color-muted); font-size: var(--font-size-sm); padding-bottom: var(--space-2); }
-.status .status-note { padding-right: var(--space-3); }
+.status .status-note { padding-right: var(--space-3); padding-bottom: var(--space-2); }
 .skip-link {
   position: absolute; left: var(--space-2); top: -4rem; z-index: 20;
   background: var(--color-surface); padding: var(--space-2) var(--space-3);
@@ -562,6 +562,7 @@ svg { max-width: 100%; height: auto; }
 }
 .followup-quote p { margin: 0; overflow-wrap: anywhere; }
 .followup-quote .quote-label { color: var(--color-muted); font-size: var(--font-size-sm); }
+.followup-due { margin: var(--space-1) 0; }
 .followup-ask { margin: 0 0 var(--space-1); }
 .followup-reviewed .followup-main { margin: 0; }
 .followup-reviewed .status-text { color: var(--color-muted); }

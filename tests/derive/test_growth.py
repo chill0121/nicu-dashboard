@@ -120,3 +120,27 @@ def test_null_values_skipped(conn):
         "INSERT INTO measurements (patient_key, kind, value, at, source) VALUES ('a','weight_g',NULL,'2026-01-19T18:00:00Z','api')"
     )
     assert growth(conn, "a", LA, date(2026, 1, 20)).latest is None
+
+
+def test_note_repeating_an_earlier_charted_weight_is_not_a_new_weight(conn):
+    add(conn, "weight_g", 1500, "2026-01-18T22:00:00Z", "api")
+    add(conn, "weight_g", 1530, "2026-01-19T22:00:00Z", "api")
+    add(conn, "weight_g", 1530, "2026-01-20T17:00:00Z", "note")  # next morning, copied
+    g = growth(conn, "a", LA, date(2026, 1, 20))
+    assert (g.latest.value, g.latest.at) == (1530, "2026-01-19T22:00:00Z")
+    assert g.change_g == 30
+
+
+def test_equal_charted_weights_on_two_days_are_both_kept(conn):
+    add(conn, "weight_g", 1500, "2026-01-18T22:00:00Z", "api")
+    add(conn, "weight_g", 1500, "2026-01-19T22:00:00Z", "api")
+    g = growth(conn, "a", LA, date(2026, 1, 20))
+    assert len(g.trend_7d) == 2 and g.change_g == 0
+
+
+def test_note_weight_is_compared_with_the_last_charted_one_only(conn):
+    add(conn, "weight_g", 1500, "2026-01-17T22:00:00Z", "api")
+    add(conn, "weight_g", 1530, "2026-01-18T22:00:00Z", "api")
+    add(conn, "weight_g", 1500, "2026-01-19T17:00:00Z", "note")  # a real drop, not a copy
+    g = growth(conn, "a", LA, date(2026, 1, 20))
+    assert g.latest.source == "note" and g.change_g == -30

@@ -8,12 +8,11 @@
       {% else %}
       <p class="followup-main"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></p>
       {% endif %}
-      {% if not f.reviewed %}
-      {% if f.quote_available and f.quote_text %}
+      {% if f.due_text %}<p class="followup-due"><strong>Date: {{ f.due_text }}</strong></p>{% endif %}
+      {% if (not f.reviewed or f.due_text) and f.quote_available and f.quote_text %}
       <blockquote class="followup-quote"><p class="quote-label">From the note:</p><p>{{ f.quote_text }}</p></blockquote>
       {% endif %}
-      {% if f.ask_text %}<p class="followup-ask">{{ f.ask_text }}</p>{% endif %}
-      {% endif %}
+      {% if f.ask_text and not f.reviewed %}<p class="followup-ask">{{ f.ask_text }}</p>{% endif %}
       {% if source_docs.get(f.dedupe_key) %}<p class="followup-link"><a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a></p>
       {% elif f.source == "lab" %}<p class="followup-link"><a href="#tests">See test results</a></p>
       {% elif f.source == "computed" %}<p class="followup-link"><a href="#growth">See growth chart</a></p>{% endif %}

@@ -332,3 +332,20 @@ def test_time_span_periods_are_kept(period):
     quote = f"1 B/D event {period}"
     kept, drops = apply_guard(facts(brady_events=[brady(quote, period_text=period)]), quote)
     assert drops == {} and kept.brady_events[0].period_text == period
+
+
+EVERY_LINE = ("Breast Milk 24 Cals/oz; Orogastric Tube; HMF; 41; Every 3 Hrs; Infuse Over (min): "
+              "90 min; Specify Advance Instructions: none")
+
+
+def test_order_line_volume_with_an_interval_before_infuse_over():
+    item = order(EVERY_LINE, cal_per_oz=24, volume_ml_per_feed=41, duration_min=90,
+                 interval_hours=3)
+    kept, drops = apply_guard(facts(feeding_order=item), EVERY_LINE)
+    assert drops == {} and kept.feeding_order.volume_ml_per_feed == 41
+
+
+def test_order_line_interval_is_not_a_volume():
+    item = order(EVERY_LINE, volume_ml_per_feed=3)
+    d = guard_details(facts(feeding_order=item), EVERY_LINE)
+    assert d.facts.feeding_order.volume_ml_per_feed is None

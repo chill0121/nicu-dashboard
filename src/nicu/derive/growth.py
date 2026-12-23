@@ -29,6 +29,8 @@ def daily_points(conn: sqlite3.Connection, key: str, kind: str, tz: str, today: 
     """One point per local day (<= today), ordered by day.
 
     Within a day an API value beats a note value; among equals the latest `at` wins.
+    A note value equal to the last charted (API) one from an earlier day is skipped: notes
+    repeat the last weight until the next one is charted, so it is not a new measurement.
     """
     rows = conn.execute(
         "SELECT value, at, source FROM measurements "
@@ -36,11 +38,16 @@ def daily_points(conn: sqlite3.Connection, key: str, kind: str, tz: str, today: 
         (key, kind),
     )
     best: dict[date, Point] = {}
+    charted: Point | None = None  # the newest API point so far
     for r in rows:
         day = local_day(r["at"], tz)
         if day > today:
             continue
         p = Point(float(r["value"]), r["at"], r["source"])
+        if p.source == "api":
+            charted = p
+        elif charted and p.value == charted.value and local_day(charted.at, tz) < day:
+            continue
         cur = best.get(day)
         if cur is None or (p.source == "api") >= (cur.source == "api"):
             best[day] = p  # rows are time-ordered, so >= keeps the latest among equals

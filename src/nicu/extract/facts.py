@@ -25,6 +25,7 @@ at=NULL. Brady counts are stored per note as extracted; per-day aggregation is d
 Privacy: nothing here prints or logs; the returned dict holds counts only.
 """
 
+import html
 import sqlite3
 
 from nicu.extract.quotes import apply_guard
@@ -49,6 +50,12 @@ def _chosen_facts(conn: sqlite3.Connection, patient_key: str) -> list[tuple]:
         (patient_key,),
     )
     return [tuple(r) for r in cur.fetchall()]
+
+
+def _plain(rows: dict[str, list[tuple]]) -> dict[str, list[tuple]]:
+    """Texts with entities decoded: the prompt escapes <, > and &, and the model copies them."""
+    return {t: [tuple(html.unescape(v) if isinstance(v, str) else v for v in row) for row in items]
+            for t, items in rows.items()}
 
 
 def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple]]:
@@ -79,7 +86,7 @@ def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple
         rows["resp_support"].append((doc_id, at, r.mode, r.quote))
     for m in facts.measurements:
         rows["measurements"].append((m.kind, m.value, UNITS[m.kind], at, doc_id, m.quote))
-    return rows
+    return _plain(rows)
 
 
 _INSERT = {

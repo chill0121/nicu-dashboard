@@ -28,7 +28,8 @@ NOT_STATED = "not stated"
 NEVER = "never"
 TAG_NOTE = "from note"
 TAG_MEASURED = "measured"
-NEW_RESULTS_WINDOW = timedelta(hours=24)  # fallback when fewer than two syncs exist
+NEW_RESULTS_WINDOW = timedelta(hours=24)  # a lab first seen within this is "new"
+INTAKE_OLD_AFTER = timedelta(hours=36)  # notes state intake about once a day
 PREVIEW_CHARS = 200
 QUOTE_CHARS = 140
 NOTES_SHOWN = 6  # newest notes listed before the "Show older notes" fold
@@ -79,6 +80,7 @@ class FollowUpVM:
     quote_text: str = field(default="", repr=False)  # first QUOTE_CHARS of the note quote
     ask_text: str = ""
     reviewed_at_text: str = ""
+    due_text: str = ""  # "Dec 28" or "week of Dec 28" when the quote names an upcoming date
 
 
 IDFS_HISTORY = 6  # the latest score plus up to five earlier ones
@@ -130,6 +132,7 @@ class TwinCardVM:
     weight_lboz_words: str = ""  # "6 pounds 15 ounces", for screen readers
     weight_delta_text: str = ""  # "20 g" or "no change" or "" (the arrow is drawn from weight_delta_dir)
     weight_delta_words: str = ""  # same, for screen readers: "up 20 g since the last weight"
+    weight_when_text: str = ""  # "weighed today · Tue 3:00 PM"; for a note value "in a note ..."
     weight_delta_dir: str = ""  # "up", "down", "flat" or ""
     brady_today_text: str = ""
     brady_24h_text: str = ""
@@ -144,7 +147,7 @@ class TwinCardVM:
     corrected_text: str = ""
 
 
-RUN_NONE, RUN_OK, RUN_FAILED = "none", "ok", "failed"
+RUN_NONE, RUN_OK, RUN_PARTIAL, RUN_FAILED = "none", "ok", "partial", "failed"
 
 
 def nav_twins(cfg: Config) -> list[tuple[str, str]]:
@@ -167,7 +170,8 @@ class StatusVM:
     updated_at_text: str
     last_run_ok: bool
     last_success_text: str | None
-    run_state: str = RUN_NONE  # none: no finished run; ok; failed
+    run_state: str = RUN_NONE  # none: no finished run; ok; partial (some twins); failed
+    behind: tuple[tuple[str, str], ...] = ()  # (label, own last update) of twins the shown run missed
     login_needed: tuple[str, ...] = ()  # labels of patients whose latest sync result is auth_expired
     login_keys: tuple[str, ...] = ()  # their config keys, for the parent's command line
     key_missing: bool = False  # the last scheduled run could not read notes: no usable API key
@@ -196,6 +200,7 @@ class OverviewVM:
     login_needed: tuple[str, ...] = ()
     login_keys: tuple[str, ...] = ()
     key_missing: bool = False
+    behind: tuple[tuple[str, str], ...] = ()  # as in StatusVM
 
 
 @dataclass(frozen=True)
@@ -387,8 +392,8 @@ def _run_status(
         "ORDER BY finished_at DESC, id DESC LIMIT 1"
     ).fetchone()
     ok = conn.execute(
-        "SELECT finished_at FROM sync_runs WHERE status='ok' AND trigger='pipeline' "
-        "AND finished_at IS NOT NULL "
+        "SELECT finished_at FROM sync_runs WHERE status IN ('ok','partial') "
+        "AND trigger='pipeline' AND finished_at IS NOT NULL "
         "ORDER BY finished_at DESC, id DESC LIMIT 1"
     ).fetchone()
     when = _parse(ok["finished_at"]) if ok else None
@@ -397,8 +402,28 @@ def _run_status(
     if latest is None:
         state = RUN_NONE
     else:
-        state = RUN_OK if latest["status"] == "ok" else RUN_FAILED
+        state = {"ok": RUN_OK, "partial": RUN_PARTIAL}.get(latest["status"], RUN_FAILED)
     return updated, state == RUN_OK, success, state
+
+
+def _behind(conn: sqlite3.Connection, cfg: Config, now: datetime) -> tuple[tuple[str, str], ...]:
+    """(label, own last update) of every twin the newest successful pipeline run missed."""
+    good = conn.execute(
+        "SELECT id, status, finished_at FROM sync_runs WHERE status IN ('ok','partial') "
+        "AND trigger='pipeline' AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC"
+    ).fetchall()
+    if not good or good[0]["status"] == "ok":
+        return ()
+    updated: dict[int, set[str]] = {}
+    for r in conn.execute("SELECT run_id, patient_key FROM sync_patient_results WHERE status='ok'"):
+        updated.setdefault(r["run_id"], set()).add(r["patient_key"])
+    out = []
+    for p in cfg.patients:
+        last = next((r for r in good if r["status"] == "ok" or p.key in updated.get(r["id"], ())), None)
+        if last is not good[0]:
+            when = _parse(last["finished_at"]) if last else None
+            out.append((p.label, fmt_ago(when, now, cfg.timezone) if when else NEVER))
+    return tuple(out)
 
 
 def login_needed(conn: sqlite3.Connection, cfg: Config) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -417,12 +442,13 @@ def build_status(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Status
     now = aware_utc(now, NAIVE_NOW)
     try:
         updated, ok, success, state = _run_status(conn, cfg.timezone, now)
+        behind = _behind(conn, cfg, now)
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc):
             raise
         return StatusVM(NEVER, False, None, RUN_NONE)
     labels, keys = login_needed(conn, cfg)
-    return StatusVM(updated, ok, success, state, labels, keys, has_notice(conn, NOTICE_NO_KEY))
+    return StatusVM(updated, ok, success, state, behind, labels, keys, has_notice(conn, NOTICE_NO_KEY))
 
 
 def _age_texts(
@@ -480,12 +506,26 @@ def _weight_delta(g) -> tuple[str, str, str]:
     return grams, f"up {grams} since the last weight", "up"
 
 
-def _feed_tile(conn, key: str, now: datetime) -> tuple[str, str]:
+def _weight_when(g, now: datetime, tz: str) -> str:
+    at = _parse(g.latest.at) if g.latest is not None else None
+    if at is None:
+        return ""
+    return ("weighed " if g.latest.source == "api" else "in a note ") + fmt_when(at, now, tz)
+
+
+def _intake_when(at_iso: str, now: datetime, tz: str) -> str:
+    """Which note a 24 h intake total is from; the hours it covers end some time before that."""
+    at = _parse(at_iso)
+    word = "older note" if now - at > INTAKE_OLD_AFTER else "note"
+    return f"{word} {fmt_when(at, now, tz)}"
+
+
+def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
     """(value, sub) for the feeding tile: 24 h intake first, else the last feed, else the order."""
     card = feeding_card(conn, key, "", now)
     n, f, o = card.intake, card.latest_feed, card.order
     if n is not None and n.total_ml is not None:
-        sub = "in the last 24 h"
+        sub = f"24 h total, {_intake_when(n.at, now, tz)}"
         if n.ml_per_kg is not None:
             sub += f" \u00b7 {_num(n.ml_per_kg)} mL/kg/day"
         return f"{_num(n.total_ml)} mL", sub
@@ -508,12 +548,12 @@ def _length_head(g) -> tuple[str, str]:
     return ", ".join(parts) or NOT_STATED, tags.pop() if len(tags) == 1 else ""
 
 
-def _feeding_parts(conn, key: str, now: datetime) -> tuple[str, str, str, str]:
+def _feeding_parts(conn, key: str, now: datetime, tz: str) -> tuple[str, str, str, str]:
     """(order, latest feed, intake, IDFS) texts; "" for a part the notes do not state."""
-    return _feeding_parts_doc(conn, key, now)[:4]
+    return _feeding_parts_doc(conn, key, now, tz)[:4]
 
 
-def _feeding_parts_doc(conn, key: str, now: datetime) -> tuple[str, str, str, str, str]:
+def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str, str, str, str]:
     """Like _feeding_parts, plus the doc id of the newest source note ("" if none)."""
     card = feeding_card(conn, key, "", now)
     newest = None
@@ -544,9 +584,10 @@ def _feeding_parts_doc(conn, key: str, now: datetime) -> tuple[str, str, str, st
             feed += f", {f.route.replace('_', ' ')}"
     n = card.intake
     if n is not None and n.total_ml is not None:
-        intake = f"intake {_num(n.total_ml)} mL in the last 24 h"
+        intake = f"intake {_num(n.total_ml)} mL in 24 h"
         if n.ml_per_kg is not None:
             intake += f" ({_num(n.ml_per_kg)} mL/kg/day)"
+        intake += f", {_intake_when(n.at, now, tz)}"
     i = card.idfs
     if i is not None and (i.readiness is not None or i.quality is not None):
         scores = []
@@ -581,7 +622,7 @@ def _idfs_history(conn, key: str, tz: str, now: datetime, limit: int = IDFS_HIST
 
 
 def _feeding_text(conn, key: str, tz: str, now: datetime) -> str:
-    order, feed, intake, idfs = _feeding_parts(conn, key, now)
+    order, feed, intake, idfs = _feeding_parts(conn, key, now, tz)
     return "; ".join(p for p in (order, feed, intake, idfs) if p) or NOT_STATED
 
 
@@ -700,12 +741,12 @@ def _visits(conn, key: str, tz: str, now: datetime) -> list[tuple[str, str]]:
 
 
 def _new_results_text(conn, key: str, tz: str, now: datetime) -> str:
-    """Same definition as the detail page: labs first seen after the previous successful sync."""
+    """Same definition as the detail page: labs first seen in the last 24 hours."""
     labs = _labs(conn, key, tz, now)
     if not labs:
         return NOT_STATED
     n = sum(1 for x in labs if x.is_new)
-    return f"{n} new since the last update" if n else "none new since the last update"
+    return f"{n} new in the last 24 h" if n else "none new in the last 24 h"
 
 
 def _notable_text(conn, key: str, tz: str, now: datetime) -> str:
@@ -731,6 +772,13 @@ def _quote_text(quote: str | None) -> str:
     return flat[:QUOTE_CHARS].rstrip() + "\u2026"
 
 
+def _due_text(due, today: date) -> str:
+    if due is None or due.last_day < today:
+        return ""
+    text = f"{due.day:%b} {due.day.day}" + (f", {due.day.year}" if due.day.year != today.year else "")
+    return text if due.last_day == due.day else f"week of {text}"
+
+
 def _followup_vm(
     i: followups.FollowUp, tz: str = DEFAULT_TIMEZONE, now: datetime | None = None
 ) -> FollowUpVM:
@@ -747,6 +795,7 @@ def _followup_vm(
         quote_text=_quote_text(i.quote) if i.source == "note" else "",
         ask_text=ASK_TEXT.get(i.category, ASK_TEXT["other"]),
         reviewed_at_text=fmt_ago(reviewed_at, now, tz) if reviewed_at and now else "",
+        due_text=_due_text(i.due, local_today(now, tz)) if now else "",
     )
 
 
@@ -757,7 +806,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     g = growth(conn, p.key, tz, today)
     weight_text, change_text, trend = _weight_texts(g)
     length_head_text, length_head_tag = _length_head(g)
-    order, feed, intake, idfs, feeding_doc = _feeding_parts_doc(conn, p.key, now)
+    order, feed, intake, idfs, feeding_doc = _feeding_parts_doc(conn, p.key, now, tz)
     feeding_text = "; ".join(x for x in (order, feed, intake, idfs) if x) or NOT_STATED
     feeding_main = "; ".join(x for x in (order, feed, intake) if x)
     idfs_history = _idfs_history(conn, p.key, tz, now) if idfs else []
@@ -765,7 +814,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     bt = brady.tracker(conn, p.key, tz, now)
     b_value, b_sub, b_partial = brady_display(bt, brady_has_data)
     delta_text, delta_words, delta_dir = _weight_delta(g)
-    feed_value, feed_sub = _feed_tile(conn, p.key, now)
+    feed_value, feed_sub = _feed_tile(conn, p.key, now, tz)
     resp_text = _resp_text(conn, p.key, now)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
     visits = _visits(conn, p.key, tz, now)
@@ -839,6 +888,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         weight_delta_text=delta_text,
         weight_delta_words=delta_words,
         weight_delta_dir=delta_dir,
+        weight_when_text=_weight_when(g, now, tz),
         brady_today_text=bt.today_text,
         brady_24h_text=bt.last_24h_text,
         feed_tile_value=feed_value,
@@ -880,6 +930,7 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
         login_needed=labels,
         login_keys=keys,
         key_missing=has_notice(conn, NOTICE_NO_KEY),
+        behind=_behind(conn, cfg, now),
     )
 
 
@@ -896,19 +947,6 @@ def _intake_series(conn, key: str, tz: str, now: datetime) -> list[tuple[date, f
         if day not in best or rank > best[day][0]:
             best[day] = (rank, float(r["total_ml"]))
     return [(d, best[d][1]) for d in sorted(best)]
-
-
-def _lab_baseline(conn, now: datetime) -> datetime:
-    """Labs first seen after this are new: the sync before the latest successful one."""
-    finished = []
-    for r in conn.execute(
-        "SELECT finished_at FROM sync_runs WHERE status='ok' AND finished_at IS NOT NULL"
-    ):
-        t = _parse(r["finished_at"])
-        if t is not None and t <= now:
-            finished.append(t)
-    finished.sort(reverse=True)
-    return finished[1] if len(finished) >= 2 else now - NEW_RESULTS_WINDOW
 
 
 def _lab_value_text(r) -> str:
@@ -935,7 +973,7 @@ def _range_text(r) -> str:
 
 def _labs(conn, key: str, tz: str, now: datetime) -> list[LabVM]:
     """Latest result of each test, new ones first, then flagged, then newest."""
-    baseline = _lab_baseline(conn, now)
+    baseline = now - NEW_RESULTS_WINDOW
     groups: dict[str, list[tuple[datetime, sqlite3.Row]]] = {}
     for r in conn.execute("SELECT * FROM labs WHERE patient_key=?", (key,)):
         at = _parse(r["at"])
@@ -1079,14 +1117,14 @@ def build_detail(
     g = growth(conn, key, tz, today)
     weight_text, change_text, _ = _weight_texts(g)
     length_head_text, length_head_tag = _length_head(g)
-    order, feed, intake, idfs = _feeding_parts(conn, key, now)
+    order, feed, intake, idfs = _feeding_parts(conn, key, now, tz)
     card = _card(conn, p, tz, now)  # one definition of has_data and brady marks
     brady_text, strip = _brady(conn, key, tz, now)
     counts = [n for _, n, _ in strip if n is not None]
     items = followups.visible(followups.compute(conn, key, tz, now), now)
     intake_series = _intake_series(conn, key, tz, now)
     notes = _notes(conn, key, tz, now)
-    fvms = [_followup_vm(i, tz, now) for i in items]
+    fvms = sorted((_followup_vm(i, tz, now) for i in items), key=lambda f: f.reviewed)  # open first
     return DetailVM(
         header=HeaderVM(key, p.label, age_text, stay_text, *_day_corrected(p, today)),
         has_data=card.has_data,

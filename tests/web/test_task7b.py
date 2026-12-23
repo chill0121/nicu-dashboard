@@ -315,18 +315,18 @@ def test_one_definition_of_new_result(empty):
     add_lab(conn, "r2", "Potassium", 4, "2031-03-31T10:00:00+00:00", "2031-03-31T21:00:00+00:00")
     add_syncs(conn)
     card = build_overview(conn, cfg, NOW).cards[0]
-    assert card.new_results_text == "1 new since the last update"
+    assert card.new_results_text == "1 new in the last 24 h"
     detail = build_detail(conn, cfg, "twin_a", NOW)
     assert sum(1 for x in detail.labs if x.is_new) == 1
     t = text_of(get(conn, cfg, "/").text)
-    assert "1 new since the last update" in t and "last 24 hours" not in t
+    assert "1 new in the last 24 h" in t
 
 
 def test_no_new_results_wording(empty):
     conn, cfg = empty
     add_lab(conn, "r1", "Sodium", 139, "2031-03-30T10:00:00+00:00", "2031-03-30T10:30:00+00:00")
     add_syncs(conn)
-    assert build_overview(conn, cfg, NOW).cards[0].new_results_text == "none new since the last update"
+    assert build_overview(conn, cfg, NOW).cards[0].new_results_text == "none new in the last 24 h"
     assert build_overview(conn, cfg, NOW).cards[1].new_results_text == "not stated"
 
 
