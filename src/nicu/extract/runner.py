@@ -80,6 +80,8 @@ GUARD_KEYS = (*LIST_FIELDS, *SINGLE_FIELDS, STATUS, UNGROUNDED, DUPLICATES, "oth
 
 # USD per million tokens (input, output).
 PRICES = {
+    "claude-sonnet-5-6": (2.0, 10.0),
+    "claude-opus-5-6": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-opus-5-5": (4.0, 20.0),
@@ -183,6 +185,8 @@ def extract_one(client, model: str, text: str) -> Outcome:
         return Outcome("refused", None, *tokens)
     if stop == "max_tokens":
         return Outcome("truncated", None, *tokens)
+    if stop == "schema_enforcement_failed":  # models after 5.5: the output broke the schema
+        return Outcome("invalid", None, *tokens)
     body = next(
         (
             b.text

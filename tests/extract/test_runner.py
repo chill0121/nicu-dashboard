@@ -767,3 +767,11 @@ def test_v2_guard_keys_are_fixed():
     assert GUARD_KEYS == ("feeds", "brady_events", "measurements", "events", "idfs", "intakes",
                           "respiratory_support", "feeding_order", "brady_status",
                           "ungrounded_fields", "duplicates", "other")
+
+
+def test_sonnet_5_6_is_priced_and_schema_failures_are_invalid():
+    assert price_per_mtok("claude-sonnet-5-6") == (2.0, 10.0)
+    assert price_per_mtok("claude-opus-5-6") == (4.0, 20.0)
+    resp = response(payload=payload(), stop_reason="schema_enforcement_failed", usage=(1000, 200))
+    out = runner.extract_one(FakeClient(lambda kw: resp), "claude-sonnet-5-6", NOTE)
+    assert (out.status, out.facts, out.output_tokens) == ("invalid", None, 200)
