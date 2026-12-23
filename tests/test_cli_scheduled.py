@@ -39,14 +39,14 @@ scopes = "openid"
 [[patients]]
 key = "twin_a"
 label = "Twin A"
-birth_date = 2026-01-01
+birth_date = 2026-01-02
 ga_weeks = 30
 ga_days = 0
 
 [[patients]]
 key = "twin_b"
 label = "Twin B"
-birth_date = 2026-01-01
+birth_date = 2026-01-02
 ga_weeks = 30
 ga_days = 0
 """
@@ -425,3 +425,26 @@ def test_scheduled_run_that_discovers_auth_expired_exits_zero(env, monkeypatch, 
     monkeypatch.setattr(sync_mod, "pull_patient", pull)
     assert main(["pipeline", "--if-stale", "110", "--config", env["cfg"]]) == 0
     assert "auth_expired" in capsys.readouterr().out
+
+
+def _waiting_note(env, key="twin_a"):
+    conn = connect(env["data"])
+    conn.execute("INSERT INTO notes (patient_key, doc_id, doc_version, written_at, type_label, text, status)"
+                 " VALUES (?,'w1',1,'2026-01-02T00:00:00+00:00','N','Invented note.','ok')", (key,))
+    conn.commit()
+    conn.close()
+
+
+def test_fresh_data_with_unread_notes_still_runs(env):
+    """A sign-in syncs without reading notes; the next slot must read them (2026-12-22)."""
+    _fresh(env)
+    _waiting_note(env)
+    assert main(["pipeline", "--if-stale", "110", "--yes", "--config", env["cfg"]]) == 0
+    assert sorted(env["pulled"]) == ["fid-twin_a", "fid-twin_b"]
+
+
+def test_unread_notes_do_not_matter_when_notes_are_not_sent(env, capsys):
+    _fresh(env)
+    _waiting_note(env)
+    assert main(["pipeline", "--if-stale", "110", "--config", env["cfg"]]) == 0
+    assert "fresh" in capsys.readouterr().out and env["pulled"] == []

@@ -14,11 +14,19 @@ with several IDFS or intake rows gives its last one). An order written more than
 ORDER_MAX_AGE before `now` is not current (order None).
 """
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from nicu.derive.visits import NAIVE_NOW, aware_utc
+
+# "Nippled 15 ml", "drank 25 mL from a Dr. Brown bottle", "took 25 mL PO"
+_BOTTLE_WORDS = re.compile(r"\bnippl|\bbottle|\bp\.?o\b|\bby mouth\b|\bdr\.? brown", re.IGNORECASE)
+# Words that bring a second, different amount into the same sentence.
+_OTHER_AMOUNT = re.compile(r"\bof\b|gavage|tube|\bng\b|\bog\b|remain|total|goal|order", re.IGNORECASE)
+_ML = re.compile(r"(\d+(?:\.\d+)?)\s*ml\b", re.IGNORECASE)
+BOTTLES_MAX_AGE = timedelta(hours=24)
 
 ORDER_MAX_AGE = timedelta(days=7)  # an older order is not shown as "current"
 
@@ -81,6 +89,19 @@ class IntakeView:
 
 
 @dataclass(frozen=True)
+class Bottles:
+    """The bottle amounts one note states: the part of each feed taken by mouth."""
+
+    volumes: list[float]
+    at: str
+    doc_id: str
+
+    @property
+    def total_ml(self) -> float:
+        return sum(self.volumes)
+
+
+@dataclass(frozen=True)
 class FeedingCard:
     order: FeedingOrderView | None
     latest_feed: Feeding | None
@@ -125,6 +146,35 @@ def latest_feeding(conn: sqlite3.Connection, key: str, now: datetime | None = No
     idfs = ({"idfs_readiness": i["readiness"], "idfs_quality": i["quality"], "idfs_at": i["at"]}
             if i else {})  # fmt: skip
     return Feeding(**r, **idfs)
+
+
+def is_bottle(route: str | None, quote: str | None) -> bool:
+    return route == "bottle" or (route != "tube" and bool(_BOTTLE_WORDS.search(quote or "")))
+
+
+def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime) -> Bottles | None:
+    """The bottles of the newest note that states any, if written in the last 24 hours. Amounts of
+    different notes are never added: a therapist and a nurse often describe the same bottle.
+
+    A list such as "22 ml, 7 ml, 7 ml, and 22 ml" is read from the words, because equal amounts
+    may be stored once; a sentence that also names another amount keeps the stored ones."""
+    by_note: dict[tuple[datetime, str, str], dict[str, list[float]]] = {}
+    for r in conn.execute(
+        "SELECT at, doc_id, volume_ml, route, quote FROM feeds WHERE patient_key=? AND at IS NOT NULL"
+        " AND volume_ml IS NOT NULL ORDER BY rowid", (key,)
+    ):
+        at = _instant(r["at"])
+        if at is None or not now - BOTTLES_MAX_AGE <= at <= now or not is_bottle(r["route"], r["quote"]):
+            continue
+        by_note.setdefault((at, r["doc_id"], r["at"]), {}).setdefault(r["quote"] or "", []).append(r["volume_ml"])
+    if not by_note:
+        return None
+    _, doc_id, at = newest = max(by_note)
+    volumes: list[float] = []
+    for quote, stored in by_note[newest].items():
+        said = [float(x) for x in _ML.findall(quote)]
+        volumes += said if set(stored) <= set(said) and not _OTHER_AMOUNT.search(quote) else stored
+    return Bottles(volumes, at, doc_id)
 
 
 def feeding_card(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> FeedingCard:

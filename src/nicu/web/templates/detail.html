@@ -124,7 +124,7 @@
   {% if fd.tag %}
   <dl class="facts">
     <dt>Order</dt><dd>{{ fd.order_text }}</dd>
-    <dt>Latest feed</dt><dd>{{ fd.latest_feed_text }}</dd>
+    <dt>{{ 'Latest bottles' if fd.latest_feed_text.startswith('bottle') else 'Latest feed' }}</dt><dd>{{ fd.latest_feed_text }}</dd>
     <dt>IDFS</dt><dd>{% if fd.idfs_history %}{{ m.idfs_block(fd.idfs_history) }}{% else %}{{ fd.idfs_text }}{% endif %}</dd>
     <dt>Intake</dt><dd>{{ fd.intake_text }}
       {% if fd.intake_marks %}<div class="strip">{{ intake_strip(fd.intake_marks)|safe }}</div>
@@ -164,8 +164,7 @@
 <section id="tests" class="panel subj-labs" aria-labelledby="h-tests">
   <h2 id="h-tests">Test results</h2>
   {% if vm.labs %}
-  <ul class="plain">
-    {% for lab in vm.labs %}
+  {% macro lab_item(lab) %}
     <li class="lab">
       <p class="lab-main"><strong>{{ lab.name }}</strong>: {{ lab.value_text }}</p>
       {% if lab.flagged or lab.is_new %}<p class="lab-tags">
@@ -175,8 +174,13 @@
       {% if lab.range_text %}<p class="muted lab-range">{{ lab.range_text }}</p>{% endif %}
       {% if lab.trend|length > 1 %}<div class="lab-spark">{{ sparkline(lab.trend)|safe }}<p class="muted">{{ lab.trend_caption }}</p></div>{% endif %}
     </li>
-    {% endfor %}
-  </ul>
+  {% endmacro %}
+  {% set lead = vm.labs|selectattr("leads")|list %}{% set rest = vm.labs|rejectattr("leads")|list %}
+  {% if lead %}<ul class="plain">{% for lab in lead %}{{ lab_item(lab) }}{% endfor %}</ul>
+  {% else %}<p class="muted">Nothing new or flagged in the last week.</p>{% endif %}
+  {% if rest %}<details class="explain more-labs"><summary>Show {{ rest|length }} older result{{ "" if rest|length == 1 else "s" }}</summary>
+    <ul class="plain">{% for lab in rest %}{{ lab_item(lab) }}{% endfor %}</ul>
+  </details>{% endif %}
   {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
 {% else %}

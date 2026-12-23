@@ -536,3 +536,12 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **No implied disclaimers.** The page does not repeat "ask the care team", "as written in the notes" or similar, and charts carry no "scale starts at" footnote. The AI summary keeps its disclaimer. An empty follow-up list reads "Nothing flagged in the notes."
 - **IDFS** is explained in one line: lower is better, 1 is the best score.
 - **The feeding tile** shows the average per feed beside the 24 h total: the total divided by the feeds in a day at the ordered interval, or 8 when no order states one.
+
+## 18. Design review fixes (2026-12-23)
+
+- **Bradycardia:** an event needed help when a note says touch, oxygen or another intervention. The tile, the strip and "Last needing help" on Path home show it. A day with events but no number is never left out: totals read "at least", and the strip shows 1+. Counts from separate nursing shifts add up; notes near shift change, timed events and repeated words do not.
+- **Both brady strips use one fixed scale**, so the twins compare. A dash means not in the notes; ? means unclear.
+- **Bottles:** the amounts by mouth in the newest note that states them are shown as bottles, never as a whole feed. Amounts from different notes are not added.
+- **Latest notable event** shows the note's own words, never a category alone.
+- **Test results** lists what is new or was flagged in the last 7 days; the rest is folded. Specimen details are left out, and blood sugar has its own section.
+- **Scheduled runs** go ahead on fresh data when notes are still unread, for example right after a sign-in.

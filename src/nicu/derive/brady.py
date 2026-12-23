@@ -35,8 +35,8 @@ Counts per local day (and, the same way, for the last 24 hours):
 - Counted rows of one note on one day form a bucket. The bucket count is the larger of
   its biggest single stated count and the sum, over distinct stated event instants, of
   the max count at that instant (restatements never add up).
-- The day is "count" (the MAX over buckets, never the sum: copy-forward text repeated in
-  later notes dedupes) when any stated count belongs to it; else
+- The day is "count" (the MAX over buckets, because copy-forward text repeats in later notes;
+  the one exception is the largest counts of separate nursing shifts, see _shift_sum) when any stated count belongs to it; else
   "some_count_not_stated" (None) when an event row without a count belongs to it; else
   "not_stated" (None) when an excluded event row blocks it; else
   "none_reported" (0) when a note written that day has brady_status none_reported with a
@@ -70,6 +70,9 @@ Last event (last_event_at, shown as an hours text): the latest known instant, hi
 - a dated row without a known instant on a later date, or on the same date unless its
   stated count is at most the timed events known on that date;
 - a dated excluded row on that date or later.
+Help: a row whose stimulation is tactile or other needed help. helped_7d and last_helped_day use
+the day the row belongs to. uncounted_7d holds the days with an event row that has no count, so a
+count on such a day is a minimum.
 last_event_date: the latest date any counted event row belongs to (never later than
 today, since dates are never after their note), or None when an excluded event row is in
 a note of a later day.
@@ -97,6 +100,7 @@ NONE_REPORTED = "none_reported"
 # Copy-forward suppression (fix round I6) applies to rows from these roles only.
 PHYSICIAN_ROLES = frozenset({"physician_neonatology", "physician_other"})
 
+HELP = frozenset({"tactile", "other"})  # stimulation values that mean the event needed help
 SHIFT_ROLE = "nurse"  # nurse notes describe one shift: "occasional events" happened in it
 
 # Day flags (day_flags_7d values).
@@ -115,7 +119,8 @@ TEXT_NOT_STATED = "not stated"
 
 # period_text vocabulary for "clearly at most 24 hours" (all other periods are excluded).
 SHORT_PERIOD_PHRASES = frozenset(
-    {"overnight", "last night", "today", "this shift", "since midnight"}
+    {"overnight", "last night", "today", "this shift", "since midnight", "during shift", "during the shift",
+     "during this shift", "this morning", "this afternoon", "this evening", "tonight"}
 )
 MAX_PERIOD_HOURS = 24
 _RE_PERIOD_HOURS = re.compile(
@@ -166,6 +171,10 @@ class BradyTracker:
     last_event_date: date | None = None
     source: str = SOURCE_NOTE
     standing_since_last: bool = False  # a day after last_event_date mentions occasional events
+    helped_7d: set[date] = field(default_factory=set)  # days with an event that needed help
+    uncounted_7d: set[date] = field(default_factory=set)  # days with events that have no count
+    last_helped_day: date | None = None
+    unclear_7d: set[date] = field(default_factory=set)  # days with events over an unclear or long period
     undatable_rows: int = 0  # event rows whose event_date_text gave no usable date
 
 
@@ -319,6 +328,7 @@ class _Note:
     written: datetime
     raw_at: str
     day: date
+    shift: tuple[date, str] | None = None  # nurse notes, unless written near shift change
     role: str | None = None
     none_reported: bool = False  # a none statement for the whole day
     standing: bool = False  # holds a standing phrase ("occasional events"): no plain 0 that day
@@ -336,6 +346,7 @@ class _Row:
     at: datetime | None  # known event instant
     quote: str = ""  # normalized
     info: tuple = ()  # (doc_id, count_stated, event_date_text, period_text, raw quote): trace only
+    helped: bool = False
     moved: bool = False  # copy-forward moved it to the first day its quote was seen
 
     @property
@@ -353,6 +364,16 @@ class _Bucket:
         return max(self.max_row, sum(self.timed.values()))
 
 
+def _shift(local: datetime) -> tuple[date, str] | None:
+    """The 12-hour nursing shift (start date, name) a note was written in; None from 7 to 9,
+    when it can come from either the ending or the starting one."""
+    if local.hour in (7, 8, 19, 20):
+        return None
+    if 9 <= local.hour < 19:
+        return local.date(), "day"
+    return local.date() - timedelta(days=1 if local.hour < 7 else 0), "night"
+
+
 def _load_notes(conn: sqlite3.Connection, key: str, now: datetime, zone: ZoneInfo) -> dict[str, _Note]:
     notes: dict[str, _Note] = {}
     for doc_id, at, role in conn.execute(
@@ -360,7 +381,9 @@ def _load_notes(conn: sqlite3.Connection, key: str, now: datetime, zone: ZoneInf
     ):
         written = note_instant(at)
         if written <= now and (doc_id not in notes or written > notes[doc_id].written):
-            notes[doc_id] = _Note(written, at, written.astimezone(zone).date(), role)
+            local = written.astimezone(zone)
+            notes[doc_id] = _Note(written, at, local.date(), role=role,
+                                  shift=_shift(local) if role == SHIFT_ROLE else None)
     for doc_id, status, quote in conn.execute(
         "SELECT doc_id, status, quote FROM brady_status WHERE patient_key=?", (key,)
     ):
@@ -392,8 +415,9 @@ def _scan_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime):
     """(event rows, skipped): skipped holds (note, row values,
     "undatable" | "no_count" | "standing")."""
     rows, skipped = [], []
-    for doc_id, count, stated, time_text, date_text, period_text, quote, kind in conn.execute(
-        "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote, kind"
+    for doc_id, count, stated, time_text, date_text, period_text, quote, kind, stim in conn.execute(
+        "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote, kind,"
+        " stimulation"
         " FROM brady_events WHERE patient_key=?",
         (key,),
     ):
@@ -423,12 +447,27 @@ def _scan_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime):
             continue
         excluded = period_text is not None and not period_is_short(period_text)
         r = _Row(note, count, day, dated, excluded, time_text, None, normalize_quote(quote),
-                 (doc_id, stated, date_text, period_text, quote))
+                 (doc_id, stated, date_text, period_text, quote), stim in HELP)
         rows.append(r)
+    rows = _merge_fragments(rows)
     _copy_forward(rows)
     for r in rows:
         r.at = _instant_for(r, tz, now)
     return rows, skipped
+
+
+def _merge_fragments(rows: list[_Row]) -> list[_Row]:
+    """An uncounted row whose words are part of a counted row's sentence in the same note is that
+    same event read twice: drop it, keeping only that help was needed."""
+    kept = []
+    for r in rows:
+        whole = next((w for w in rows if w is not r and w.note is r.note and w.day == r.day and w.count is not None
+                      and r.count is None and r.quote and r.quote in w.quote), None)
+        if whole is None:
+            kept.append(r)
+        else:
+            whole.helped = whole.helped or r.helped
+    return kept
 
 
 def _copy_forward(rows: list[_Row]) -> None:
@@ -447,6 +486,23 @@ def _counted(r: _Row) -> bool:
     return not r.excluded
 
 
+def _shift_sum(rows: list[_Row]) -> int:
+    """The largest count of each nursing shift, added up: separate shifts report separate events.
+
+    Only plain statements about the shift itself count (no time, date or period, which could
+    point at another shift), and the same words in a second shift are taken as copied."""
+    best: dict[tuple[date, str], int] = {}
+    seen: dict[str, tuple[date, str]] = {}
+    for r in sorted(rows, key=lambda r: r.note.written):
+        shift = r.note.shift
+        if shift is None or r.count is None or r.dated or r.has_time or r.info[3] is not None:
+            continue
+        if seen.setdefault(r.quote, shift) != shift:
+            continue
+        best[shift] = max(best.get(shift, 0), r.count)
+    return sum(best.values())
+
+
 def _flag(rows: list[_Row], notes: list[_Note]) -> tuple[str, int | None]:
     """Day flag and count for rows belonging to one period and the notes written in it."""
     buckets: dict[int, _Bucket] = {}
@@ -463,7 +519,7 @@ def _flag(rows: list[_Row], notes: list[_Note]) -> tuple[str, int | None]:
         if r.at is not None:
             b.timed[r.at] = max(b.timed.get(r.at, 0), r.count)
     if buckets:
-        return FLAG_COUNT, max(b.count for b in buckets.values())
+        return FLAG_COUNT, max(_shift_sum(rows), *(b.count for b in buckets.values()))
     if some:
         return FLAG_SOME, None
     if not blocked and any(n.none_reported for n in notes):
@@ -590,6 +646,10 @@ def tracker(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Brady
         last_event_date=last_day,
         standing_since_last=any(n.standing and (last_day is None or n.day > last_day)
                                 for n in notes.values()),
+        helped_7d={r.day for r in rows if r.helped and _counted(r) and r.day in flags},
+        uncounted_7d={r.day for r in rows if r.count is None and _counted(r) and r.day in flags},
+        last_helped_day=max((r.day for r in rows if r.helped and _counted(r)), default=None),
+        unclear_7d={r.day for r in rows if not _counted(r) and r.day in flags},
         undatable_rows=undatable,
     )
 
@@ -647,6 +707,11 @@ def trace(conn: sqlite3.Connection, key: str, tz: str, now: datetime):
         for d, n in notes.items()
     }
     return traced_notes, out, (notes, rows)
+
+
+def day_helped(inner, day: date) -> bool:
+    """True when an event of that day needed help, from trace()'s third value."""
+    return any(r.day == day and r.helped and _counted(r) for r in inner[1])
 
 
 def day_flag(inner, day: date) -> tuple[str, int | None]:

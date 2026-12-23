@@ -72,7 +72,7 @@
     <p>{{ card.new_results_text }}</p>
     {{ row_close() }}
 
-    {% if not card.nothing_stated %}
+    {% if not card.nothing_stated and card.notable_text != "not stated" %}
     {{ row_open("Latest notable event", card.notable_text, "", true) }}
     <p>{{ val(card.notable_text, "notable_text") }}</p>
     {{ row_close() }}

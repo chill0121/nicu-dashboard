@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from nicu.config import DEFAULT_TIMEZONE, Config, PatientConfig
 from nicu.derive import brady, followups, glucose, growthnote, growthstd
 from nicu.derive.age import age_info
-from nicu.derive.feeding import feeding_card
+from nicu.derive.feeding import feeding_card, latest_bottles
 from nicu.derive.growth import Point, daily_points, gain_g_per_kg_day, growth
 from nicu.derive.pathhome import path_home
 from nicu.derive.timeutil import local_day
@@ -36,6 +36,11 @@ PREVIEW_CHARS = 200
 QUOTE_CHARS = 140
 NOTES_SHOWN = 6  # newest notes listed before the "Show older notes" fold
 LAB_TREND_POINTS = 6
+LAB_FLAG_RECENT = timedelta(days=7)  # a flag older than this no longer leads the list
+# Specimen details some panels send as if they were results.
+LAB_NOT_RESULT = re.compile(
+    r"\s*(site|sample type|specimen( type| source)?|hemodilution|critical value|micro setup time|"
+    r"dlvy system|collected by|patient temp(erature)?)\s*:?\s*(,.*)?", re.IGNORECASE)
 LAB_FLAG_TEXT = {
     "H": "high",
     "HH": "critical high",
@@ -96,7 +101,7 @@ class TwinCardVM:
     resp_text: str
     visits: list[tuple[str, str]]
     new_results_text: str
-    notable_text: str
+    notable_text: str = field(repr=False)  # the note's own words: never in a log
     followups: list[FollowUpVM] = field(default_factory=list)
     tags: dict[str, str] = field(default_factory=dict)
     # Task 6b, additive:
@@ -121,11 +126,13 @@ class TwinCardVM:
     brady_24h_text: str = ""
     feed_tile_value: str = ""  # intake in the last 24 h, else the last feed, else "not stated"
     feed_tile_sub: str = ""
+    feed_tile_bottles: str = ""  # "bottles 58 mL (22, 7, 7, 22)"
     feed_tile_per_feed: str = ""  # average per feed when the value is a 24 h total
     resp_when_text: str = ""  # "note yesterday · Mon 10:30 AM": the note resp_text is from
     # Design round 3, additive: one plain brady wording for tiles and card.
     brady_value: str = ""  # "2 events", "None reported", "Not in notes today", ...
     brady_sub: str = ""  # "last 24 h: ..." or ""
+    brady_help: str = ""  # "needed help" when an event of today did
     brady_partial: bool = False  # a none that covers part of the day only: show the qualifier
     # Design round 6, additive: the day counter ("Day 19") and corrected age spelled out.
     day_text: str = ""
@@ -265,6 +272,7 @@ class LabVM:
     when_text: str = ""  # relative and absolute time together
     trend_caption: str = ""
     range_text: str = ""
+    leads: bool = True  # new, or flagged in the last week: shown before the fold
 
 
 @dataclass(frozen=True)
@@ -556,7 +564,8 @@ def _intake_when(at_iso: str, now: datetime, tz: str) -> str:
 
 
 def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
-    """(value, sub) for the feeding tile: 24 h intake first, else the last feed, else the order."""
+    """(value, sub) for the feeding tile: 24 h intake first, else the latest bottles,
+    else the last feed, else the order."""
     card = feeding_card(conn, key, "", now)
     n, f, o = card.intake, card.latest_feed, card.order
     if n is not None and n.total_ml is not None:
@@ -564,6 +573,10 @@ def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
         if n.ml_per_kg is not None:
             sub += f" \u00b7 {_num(n.ml_per_kg)} mL/kg/day"
         return f"{_num(n.total_ml)} mL", sub
+    b = latest_bottles(conn, key, now)
+    if b is not None:  # the part taken by mouth, not a whole feed
+        many = len(b.volumes) > 1
+        return f"{_num(b.total_ml)} mL", f"latest bottles ({_bottle_list(b)})" if many else "latest bottle"
     if f is not None and f.volume_ml is not None:
         route = f" {f.route.replace('_', ' ')}" if f.route and f.route != "not_stated" else ""
         return f"{_num(f.volume_ml)} mL", f"last feed{route}"
@@ -581,6 +594,19 @@ def _per_feed(conn, key: str, now: datetime) -> str:
     if hours is None or not 1 <= hours <= 6:
         hours = FEED_INTERVAL_HOURS
     return f"about {round(card.intake.total_ml * hours / 24)} mL per feed"
+
+
+def _bottle_list(b) -> str:
+    return ", ".join(_num(v) for v in b.volumes)
+
+
+def _bottles_short(conn, key: str, now: datetime) -> str:
+    b = latest_bottles(conn, key, now)
+    if b is None:
+        return ""
+    if len(b.volumes) == 1:
+        return f"bottle {_num(b.total_ml)} mL"
+    return f"bottles {_num(b.total_ml)} mL ({_bottle_list(b)})"
 
 
 def _length_head(g) -> tuple[str, str]:
@@ -622,7 +648,10 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
             bits.append(f"{_num(o.cal_per_oz)} cal/oz")
         order = "ordered " + (", ".join(bits) if bits else "(details not stated)")
     f = card.latest_feed
-    if f is not None and f.volume_ml is not None:
+    b = latest_bottles(conn, key, now)
+    if b is not None:
+        feed = f"{_bottles_short(conn, key, now)}, note {fmt_when(_parse(b.at), now, tz)}"
+    elif f is not None and f.volume_ml is not None:
         feed = f"last feed {_num(f.volume_ml)} mL"
         if f.duration_min is not None:
             feed += f" over {_num(f.duration_min)} min"
@@ -704,12 +733,49 @@ def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
         value = "None reported"
     elif today == brady.TEXT_NOT_STATED:
         value = BRADY_NOT_TODAY
+    elif _at_least(t):
+        value = f"At least {today}"  # another event that day has no count
     else:
         value = today[0].upper() + today[1:]  # "2 events", "Events noted, count not stated"
     sub = ""
     if day not in (brady.TEXT_NOT_STATED, today):
         sub = "last 24 h: " + (BRADY_PARTIAL_VALUE.lower() if day == brady.TEXT_NONE_PARTIAL else day)
     return value, sub, partial
+
+
+def _at_least(t) -> bool:
+    """Today has a count and also an event without one, so the count is a minimum."""
+    return bool(t.today_count) and max(t.day_flags_7d, default=None) in t.uncounted_7d
+
+
+def _brady_help(t) -> str:
+    if max(t.day_flags_7d, default=None) not in t.helped_7d:
+        return ""
+    return "needed help" if t.today_count == 1 else "at least 1 needed help"
+
+
+def _days(n: int, word: str = "") -> str:
+    return f"{n} {word}day{'' if n == 1 else 's'}"
+
+
+def _brady_week(t) -> str:
+    """The week in one or two sentences. Days whose notes give no number are never left out."""
+    counted = {d: n for d, n in t.strip_7d if n is not None}
+    total = sum(counted.values())
+    more = len(t.uncounted_7d - set(counted))
+    text = ""
+    if total:
+        at_least = "at least " if t.uncounted_7d else ""
+        text = f"Last 7 days: {at_least}{total} event{'' if total == 1 else 's'}"
+        if more:
+            text += f", plus events without a count on {_days(more, 'other ')}"
+    elif more:
+        text = f"Last 7 days: events without a count on {_days(more)}"
+    elif counted:
+        text = f"Last 7 days: none reported on {_days(len(counted))}"
+    if not text:
+        return NOT_STATED
+    return f"{text}." + (f" Help was needed on {_days(len(t.helped_7d))}." if t.helped_7d else "")
 
 
 def _brady(conn, key: str, tz: str, now: datetime):
@@ -724,14 +790,17 @@ def _brady_full(conn, key: str, tz: str, now: datetime):
         brady.TEXT_NOT_STATED: "not in the notes",
         brady.TEXT_NONE_PARTIAL: BRADY_PARTIAL_VALUE.lower(),  # the page adds the one tag
     }.get(t.today_text, t.today_text)
-    text = f"Events today: {today}"
+    if _at_least(t):
+        today = f"at least {today}"
+    needed = _brady_help(t)
+    text = f"Events today: {today}" + (f", {needed}" if needed else "")
     if t.since_last_text:
         since = t.since_last_text
         if _SINCE_UNIT.fullmatch(since):
             since += " ago"  # the tracker's number, unchanged
         if t.last_event_at is not None and t.time_stated:
             since += f" \u00b7 {_abs_time(t.last_event_at, tz)}"
-        text += f". Last event: {since}"
+        text += f". Last event: {since.removeprefix('last recorded ')}"
         if t.standing_since_last:
             text += f" ({LATER_OCCASIONAL})"
     strip = [(d.strftime("%a"), n, t.day_flags_7d.get(d, brady.FLAG_NOT_STATED))
@@ -740,9 +809,22 @@ def _brady_full(conn, key: str, tz: str, now: datetime):
     for (d, n), (label, _, flag) in zip(t.strip_7d, strip, strict=True):
         day = d.strftime("%A")
         if flag == brady.FLAG_COUNT and n is not None:
-            marks.append((label, n, "count", f"{day}: {n} event{'' if n == 1 else 's'}"))
+            least = d in t.uncounted_7d
+            title = f"{day}: {'at least ' if least else ''}{n} event{'' if n == 1 else 's'}"
+            kind = "count-plus" if least else "count"
+            if d in t.helped_7d:
+                kind, title = kind + "-help", title + ", help needed"
+            marks.append((label, n, kind, title))
+        elif flag == brady.FLAG_SOME:
+            helped = d in t.helped_7d
+            marks.append((label, 1, "some-help" if helped else "some",
+                          f"{day}: {BRADY_TITLES[flag]}" + (", help needed" if helped else "")))
         elif flag == brady.FLAG_NONE:
             marks.append((label, 0, "none", f"{day}: none reported"))
+        elif d in t.unclear_7d:
+            marks.append((label, None, "unknown", f"{day}: events noted over an unclear period"))
+        elif flag == brady.FLAG_NOT_STATED:
+            marks.append((label, None, "blank", f"{day}: not in the notes"))
         else:
             marks.append((label, None, "unknown", f"{day}: " + BRADY_TITLES.get(flag, NOT_STATED)))
     has_data = (
@@ -805,15 +887,14 @@ def _notable_text(conn, key: str, tz: str, now: datetime) -> str:
 
 
 def _notable(conn, key: str, tz: str, now: datetime) -> tuple[str, str]:
+    """What the newest notable statement says, in the note's words: a category alone ("New
+    diagnosis mentioned") would alarm without informing."""
     r = _latest_row(
-        conn, "SELECT doc_id, at, category FROM note_events WHERE patient_key=? "
-        "AND category IS NOT NULL", key, now)  # fmt: skip
+        conn, "SELECT doc_id, at, quote FROM note_events WHERE patient_key=? "
+        "AND category IS NOT NULL AND TRIM(COALESCE(quote,''))<>''", key, now)  # fmt: skip
     if r is None:
         return NOT_STATED, ""
-    label = followups.CATEGORY_LABELS.get(
-        r["category"], followups.CATEGORY_LABELS["other"]
-    )
-    return f"{label}, {fmt_when(_parse(r['at']), now, tz)}", r["doc_id"]
+    return f"{_quote_text(r['quote']).rstrip('.')}, {fmt_when(_parse(r['at']), now, tz)}", r["doc_id"]
 
 
 def _quote_text(quote: str | None) -> str:
@@ -945,9 +1026,11 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         feed_tile_value=feed_value,
         feed_tile_sub=feed_sub,
         feed_tile_per_feed=_per_feed(conn, p.key, now),
+        feed_tile_bottles="" if feed_sub.startswith("latest bottle") else _bottles_short(conn, p.key, now),
         brady_value=b_value,
         brady_sub=b_sub,
         brady_partial=b_partial,
+        brady_help=_brady_help(bt),
     )
 
 
@@ -1029,7 +1112,7 @@ def _labs(conn, key: str, tz: str, now: datetime) -> list[LabVM]:
     groups: dict[str, list[tuple[datetime, sqlite3.Row]]] = {}
     for r in conn.execute("SELECT * FROM labs WHERE patient_key=?", (key,)):
         at = _parse(r["at"])
-        if at is None or at > now:
+        if at is None or at > now or LAB_NOT_RESULT.fullmatch(r["name"] or ""):
             continue
         groups.setdefault(r["code"] or r["name"] or "?", []).append((at, r))
     ranked = []
@@ -1055,6 +1138,7 @@ def _labs(conn, key: str, tz: str, now: datetime) -> list[LabVM]:
             when_text=fmt_ago(at, now, tz),
             trend_caption=f"last {len(trend)} values" if len(trend) > 1 else "",
             range_text=_range_text(r),
+            leads=is_new or (flagged and now - at <= LAB_FLAG_RECENT),
         )
         ranked.append(((not is_new, not flagged, -at.timestamp(), vm.name), vm))
     return [vm for _, vm in sorted(ranked, key=lambda x: x[0])]
@@ -1169,6 +1253,16 @@ def _last_brady(conn, key: str, tz: str, now: datetime) -> StepVM:
                   + (f"; {LATER_OCCASIONAL}" if t.standing_since_last else ""))
 
 
+def _last_help(conn, key: str, tz: str, now: datetime) -> list[StepVM]:
+    """The last event that needed help; no row when the notes name none."""
+    day = brady.tracker(conn, key, tz, now).last_helped_day
+    if day is None:
+        return []
+    n = (local_today(now, tz) - day).days
+    text = {0: "today", 1: "yesterday"}.get(n, f"{n} days ago")
+    return [StepVM("Last needing help", text, f"{day:%b} {day.day}, from notes")]
+
+
 def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
     """The "Path home" rows: newest statements only, never a judgement of readiness."""
     p = path_home(conn, key, tz, now)
@@ -1195,8 +1289,14 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
     today = local_today(now, tz)
     dated = sorted((i for i in items if i.due and _due_text(i.due, today)), key=lambda i: i.due.day)
     coming = ", ".join(dict.fromkeys(f"{i.label} {_due_text(i.due, today)}" for i in dated))
-    return [oral, status("Bed", p.crib), status("Caffeine", p.caffeine),
-            _last_brady(conn, key, tz, now), StepVM("Coming up", coming or "no dates in the notes")]
+    b = latest_bottles(conn, key, now)
+    bottles = [] if b is None else [
+        StepVM("Latest bottles", f"{_num(b.total_ml)} mL",
+               (f"{_bottle_list(b)}, " if len(b.volumes) > 1 else "") + note(b.at))
+    ]
+    return [oral, *bottles, status("Bed", p.crib), status("Caffeine", p.caffeine),
+            _last_brady(conn, key, tz, now), *_last_help(conn, key, tz, now),
+            StepVM("Coming up", coming or "no dates in the notes")]
 
 
 def _glucose(conn, key: str, tz: str, now: datetime) -> GlucoseVM | None:
@@ -1288,9 +1388,9 @@ def build_detail(
     order, feed, intake, idfs = _feeding_parts(conn, key, now, tz)
     card = _card(conn, p, tz, now)  # one definition of has_data and brady marks
     brady_text, strip = _brady(conn, key, tz, now)
-    counts = [n for _, n, _ in strip if n is not None]
     items = followups.visible(followups.compute(conn, key, tz, now), now)
     intake_series = _intake_series(conn, key, tz, now)
+    sugar = _glucose(conn, key, tz, now)  # has its own section, so it leaves the lab list
     notes = _notes(conn, key, tz, now)
     points = {
         name: daily_points(conn, key, kind, tz, today)
@@ -1342,18 +1442,18 @@ def build_detail(
         brady=BradyVM(
             text=brady_text,
             strip=strip,
-            total_text=f"{sum(counts)} in the last 7 days" if counts else NOT_STATED,
+            total_text=_brady_week(brady.tracker(conn, key, tz, now)),
             marks=card.brady_marks,
             has_data=card.brady_has_data,
         ),
-        labs=_labs(conn, key, tz, now),
+        labs=[x for x in _labs(conn, key, tz, now) if sugar is None or "glucose" not in x.name.lower()],
         notes=notes,
         summary=build_summary(
             conn, cfg, key, now, {n.doc_id for n in notes}, card.has_data
         ),
         card=card,
         steps=_steps(conn, key, tz, now, items) if card.has_data else [],
-        glucose=_glucose(conn, key, tz, now),
+        glucose=sugar,
     )
 
 

@@ -9,6 +9,7 @@ from datetime import UTC, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from nicu.extract.runner import pending_notes
 from nicu.summary.inputs import build_inputs
 from nicu.summary.runner import skip_reason
 
@@ -97,6 +98,14 @@ def pipeline_is_fresh(conn: sqlite3.Connection, now: datetime, minutes: int) -> 
     if last is None:
         return False
     return (_utc(now) - last).total_seconds() < minutes * 60
+
+
+def notes_waiting(conn: sqlite3.Connection, cfg) -> bool:
+    """True when a patient who can sync has notes Claude has not read yet. The sync right after a
+    sign-in makes the data fresh without reading notes, and a capped run leaves some behind."""
+    return any(
+        not needs_login(conn, p.key) and pending_notes(conn, p.key, cfg.ai.model) for p in cfg.patients
+    )
 
 
 def summary_due(conn: sqlite3.Connection, cfg, key: str, now: datetime) -> tuple[bool, str]:

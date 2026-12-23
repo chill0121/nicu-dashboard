@@ -182,8 +182,10 @@ def intake_strip(marks) -> str:
     return day_marks(list(marks))
 
 
+BRADY_SCALE = 8  # both twins' strips share this top; a larger count is drawn at full height
 BRADY_LEGEND = (
-    "Last 7 days, oldest first. Bar: count. Hollow 0 is none reported. Dashed ? means the notes do not say."
+    "Last 7 days, oldest first. Bar: count. 1+: events noted without an exact count. Hollow 0: none reported. "
+    "?: unclear. \u2013: not in the notes. help: an event needed touch, oxygen or another intervention."
 )
 
 
@@ -250,7 +252,7 @@ def create_app(
         sparkline=sparkline,
         bar_strip=bar_strip,
         idfs_strip=idfs_strip,
-        day_marks=day_marks,
+        day_marks=lambda marks: day_marks(marks, top=BRADY_SCALE),
         line_chart=line_chart,
         glucose_chart=glucose_chart,
         paired_line_chart=paired_line_chart,

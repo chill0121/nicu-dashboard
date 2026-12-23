@@ -153,7 +153,7 @@ def test_count_only_brady_not_reworded(empty):
         " VALUES ('twin_a','d1','2031-03-31T15:00:00+00:00',3,3,NULL,NULL,NULL,'q')")
     conn.commit()
     c = build_overview(conn, cfg, NOW).cards[0]
-    assert "Last event: last recorded" in c.brady_text
+    assert "Last event: today" in c.brady_text
     assert "hour" not in c.brady_text.lower() and " h " not in c.brady_text
 
 
@@ -185,7 +185,7 @@ def test_card_strip_has_legend_and_human_titles(empty):
     _brady_timed(conn)
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert "none_reported" not in html and "not_stated" not in html
-    assert "Hollow 0 is none reported" in html
+    assert "Hollow 0: none reported" in html
 
 
 # 6: absolute times ------------------------------------------------------------------------------

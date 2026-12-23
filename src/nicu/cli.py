@@ -29,6 +29,7 @@ from nicu.pipeline import LOCK_NAME, PipelineResult, run_pipeline
 from nicu.schedule import (
     NOTICE_NO_KEY,
     needs_login,
+    notes_waiting,
     pipeline_is_fresh,
     rotate_own_log,
     set_notice,
@@ -544,12 +545,17 @@ def _print_pipeline(
     print("derived rows (updated patients): " + (", ".join(f"{k}={v}" for k, v in result.derived_counts.items()) or "none"))
 
 
-def _scheduled_guard(cfg: Config, stale_minutes: int, quiet_login: bool = False) -> Config | None:
+def _scheduled_guard(
+    cfg: Config, stale_minutes: int, quiet_login: bool = False, reads_notes: bool = False
+) -> Config | None:
     """Scheduled-mode gate: None when nothing is to be done (fresh, or everyone needs login),
-    else the config narrowed to the patients that do not need a sign-in."""
+    else the config narrowed to the patients that do not need a sign-in. With `reads_notes`,
+    unread notes make a run worthwhile even when the data is fresh."""
     guard_conn = connect(cfg.data_dir)
     try:
-        if pipeline_is_fresh(guard_conn, _now(), stale_minutes):
+        if pipeline_is_fresh(guard_conn, _now(), stale_minutes) and not (
+            reads_notes and notes_waiting(guard_conn, cfg)
+        ):
             print("fresh: no run needed.")
             return None
         waiting = [p for p in cfg.patients if needs_login(guard_conn, p.key)]
@@ -574,7 +580,7 @@ def _cmd_pipeline(cfg: Config, args) -> int:
         return 2
     if scheduled:
         rotate_own_log(cfg.data_dir, "pipeline")
-        run_cfg = _scheduled_guard(cfg, args.if_stale)
+        run_cfg = _scheduled_guard(cfg, args.if_stale, reads_notes=args.yes and not args.skip_extract)
         if run_cfg is None:
             return 0
         cfg = run_cfg

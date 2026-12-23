@@ -13,7 +13,7 @@
       <blockquote class="followup-quote"><p class="quote-label">From the note:</p><p>{{ f.quote_text }}</p></blockquote>
       {% endif %}
       {% if source_docs.get(f.dedupe_key) %}<p class="followup-link"><a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a></p>
-      {% elif f.source == "lab" %}<p class="followup-link"><a href="#tests">See test results</a></p>
+      {% elif f.source == "lab" %}<p class="followup-link">{% if vm.glucose and "glucose" in f.label|lower %}<a href="#glucose">See blood sugar</a>{% else %}<a href="#tests">See test results</a>{% endif %}</p>
       {% elif f.source == "computed" %}<p class="followup-link"><a href="#growth">See growth chart</a></p>{% endif %}
       {% if is_parent and not f.reviewed %}
       <form method="post" action="/patient/{{ key }}/followup/{{ f.dedupe_key }}/review"

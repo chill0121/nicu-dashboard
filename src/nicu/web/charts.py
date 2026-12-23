@@ -370,29 +370,36 @@ def _item(item: tuple[str, int | None]) -> str:
     return f"{v} on {lab}"
 
 
-def day_marks(days: list[tuple[str, int | None, str, str]]) -> str:
+def day_marks(days: list[tuple[str, int | None, str, str]], top: float | None = None) -> str:
     """Labelled day strip: (day label, count, kind, title) per day.
 
     kind "count": filled bar with the number above it. "none": hollow box with "0"
-    (none reported). Any other kind: dashed outline with "?" (not stated). The marks differ
-    by shape and text, not only by tint.
+    (none reported). "some": dashed bar with "1+" (events without a count). "blank": a dash and
+    no bar (not in the notes). Any other kind: dashed outline with "?" (unclear). "count-plus"
+    is a minimum ("2+"). A kind ending in "-help" adds the word "help" under the day. The marks
+    differ by shape and text, not only by tint. `top` fixes the scale so two strips compare;
+    a larger count is drawn at full height.
     """
     bar_w, gap, base, text_h = 20, 10, 42, 14
-    height = 66
+    height = 80 if any(kind.endswith("-help") for _, _, kind, _ in days) else 66
     width = max(len(days), 1) * (bar_w + gap) + gap
-    recorded = [(lab, v) for lab, v, kind, _ in days if kind == "count" and v is not None]
-    top = max((v for _, v in recorded), default=0)
+    if top is None:
+        top = max((v for _, v, kind, _ in days if kind.startswith("count") and v is not None), default=0)
     parts: list[str] = []
     notes: list[str] = []
     for i, (lab, v, kind, title) in enumerate(days):
         x = gap + i * (bar_w + gap)
         cx = x + bar_w / 2
+        helped = kind.endswith("-help")
+        kind = kind.removesuffix("-help")
         tip = f"<title>{escape(title)}</title>"
-        if kind == "count" and v is not None:
-            h = 2 if top <= 0 else max(2.0, v / top * (base - text_h - 6))
+        if kind in ("count", "count-plus") and v is not None:
+            h = 2 if top <= 0 else max(2.0, min(v / top, 1) * (base - text_h - 6))
             y = base - h
             mark = f'<rect x="{x}" y="{y:.1f}" width="{bar_w}" height="{h:.1f}" fill="currentColor"/>'
-            top_txt = str(v)
+            top_txt = f"{v}+" if kind == "count-plus" else str(v)
+        elif kind == "blank":
+            y, mark, top_txt = base, "", "\u2013"
         elif kind == "none":
             y = base - 10
             mark = (
@@ -406,13 +413,16 @@ def day_marks(days: list[tuple[str, int | None, str, str]]) -> str:
                 f'<rect x="{x}" y="{y}" width="{bar_w}" height="10" fill="none" '
                 'stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/>'
             )
-            top_txt = "?"
+            top_txt = "1+" if kind == "some" else "?"
         parts.append(
             f"<g>{tip}{mark}"
             f'<text class="axis" x="{cx:.1f}" y="{y - 3:.1f}" text-anchor="middle" font-size="13" '
             f'fill="currentColor">{escape(top_txt)}</text>'
-            f'<text class="axis" x="{cx:.1f}" y="{height - 5}" text-anchor="middle" font-size="13" '
-            f'fill="currentColor">{escape(lab)}</text></g>'
+            f'<text class="axis" x="{cx:.1f}" y="61" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{escape(lab)}</text>'
+            + (f'<text class="axis" x="{cx:.1f}" y="75" text-anchor="middle" font-size="13" '
+               'fill="currentColor">help</text>' if helped else "")
+            + "</g>"
         )
         notes.append(title)
     label = "Daily events: " + "; ".join(notes) if notes else "No data"

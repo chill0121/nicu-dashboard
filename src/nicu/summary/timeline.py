@@ -115,6 +115,8 @@ def _brady(conn, key, tz, now, end):
             text = "no bradycardia events reported for part of the day"
         else:
             text = "bradycardia events reported, count not stated"
+        if brady.day_helped(inner, day):
+            text += "; at least one needed help"
         yield TimelineItem(f"brady:{day}", day, "brady", text[0].upper() + text[1:])
 
 

@@ -26,6 +26,8 @@ JS = (ROOT / "src/nicu/web/static/app.js").read_text()
 
 
 class T:
+    today_count, day_flags_7d, uncounted_7d = None, {}, frozenset()
+
     def __init__(self, today, day):
         self.today_text, self.last_24h_text = today, day
 
@@ -82,7 +84,7 @@ def test_brady_tiles_and_card_share_wording_and_one_tag(db_full):
 
 
 def test_legend_wording():
-    assert "Dashed ? means the notes do not say" in app_mod.BRADY_LEGEND
+    assert "\u2013: not in the notes" in app_mod.BRADY_LEGEND
     assert "not stated" not in app_mod.BRADY_LEGEND
 
 

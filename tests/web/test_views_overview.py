@@ -162,7 +162,7 @@ def test_count_only_brady_never_shows_hours(tmp_path):
     t = brady.tracker(conn, "twin_a", TZ, NOW)
     assert t.since_last_text and "last recorded" in t.since_last_text
     c = card(build_overview(conn, cfg, NOW), "twin_a")
-    assert "last recorded" in c.brady_text
+    assert "Last event: today" in c.brady_text
     assert "hour" not in c.brady_text.lower()
 
 
@@ -243,8 +243,8 @@ def test_resp_results_and_notable(tmp_path):
     c = card(build_overview(conn, cfg, NOW), "twin_a")
     assert "high flow" in c.resp_text.lower()
     assert c.new_results_text == "none new in the last 24 h"
-    assert "Transfusion" in c.notable_text and "yesterday" in c.notable_text
-    assert "secret quote" not in c.notable_text
+    assert c.notable_text.startswith("secret quote, yesterday")
+    assert "secret quote" not in repr(c)
     b = card(build_overview(conn, cfg, NOW), "twin_b")
     assert b.resp_text == b.new_results_text == b.notable_text == "not stated"
 
