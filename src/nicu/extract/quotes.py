@@ -18,7 +18,7 @@ facts-v2 rules (task 14a):
   number follows "change", "gained", "loss", "lost" (3 words before it) is a change.
 - A feed or order route other than not_stated needs a route word in its quote (gavage,
   NG, OG, tube, breast, bottle, ...); otherwise it becomes not_stated ("pump" is none).
-- IDFS scores: the quote names IDFS, readiness or quality; readiness 1-5, quality 1-4,
+- IDFS scores: the quote names IDFS, readiness or quality; readiness 1-5, quality 1-5,
   each number in the quote (after its word when the word is there).
 - Feeding order: every number stated with its unit (cal, mL, min, mL/kg/day, q<N>h or
   every N hours); a unit-less per-feed volume only in the exact order-line pattern
@@ -93,7 +93,7 @@ RANGES = {
     "volume_ml": (0.5, 300.0),
     "duration_min": (1.0, 120.0),
     "readiness": (1.0, 5.0),
-    "quality": (1.0, 4.0),
+    "quality": (1.0, 5.0),
     "cal_per_oz": (19.0, 30.0),
     "volume_ml_per_feed": (1.0, 300.0),
     "order_duration_min": (1.0, 240.0),

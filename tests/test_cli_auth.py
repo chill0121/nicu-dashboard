@@ -259,3 +259,14 @@ def test_interrupted_sync_prints_fixed_line_and_fails(
     monkeypatch.setattr(cli, "run_pipeline", interrupted)
     assert cli.main(["auth", "twin_a", "--config", str(cfg_path)]) != 0
     assert cli.SYNC_NOT_RUN_LINE in capsys.readouterr().out
+
+
+def test_auth_prints_the_login_link_for_when_no_browser_opens(cfg_path, memory_keyring, monkeypatch, capsys, pulled):
+    def fake(cfg, store, key, show_link=None, **kw):
+        show_link("https://auth.example.test/authorize?x=1")
+        raise LoginError("login timed out after 5 minutes")
+
+    monkeypatch.setattr(cli, "run_local_login", fake)
+    assert cli.main(["auth", "twin_a", "--config", str(cfg_path)]) == 1
+    out = capsys.readouterr().out
+    assert "If it does not open" in out and "https://auth.example.test/authorize?x=1" in out

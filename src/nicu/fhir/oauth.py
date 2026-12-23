@@ -209,8 +209,13 @@ def run_local_login(
     patient_key: str,
     open_browser: Callable[[str], object] = webbrowser.open,
     signing_keys: SigningKeyStore | None = None,
+    show_link: Callable[[str], object] | None = None,
 ) -> TokenSet:
-    """Interactive login: serve exactly one OAuth callback on 127.0.0.1."""
+    """Interactive login: serve exactly one OAuth callback on 127.0.0.1.
+
+    show_link gets the login address just before the browser is asked to open it. It is good for
+    this one login only and holds no code or token.
+    """
     redirect = urllib.parse.urlparse(cfg.redirect_uri)
     if redirect.hostname not in ("127.0.0.1", "localhost") or not redirect.port:
         raise LoginError("redirect_uri must be http://127.0.0.1:<port>/<path>")
@@ -267,7 +272,10 @@ def run_local_login(
                 )
             server.timeout = 1.0
             server.handle_error = lambda request, client_address: None  # no tracebacks
-            open_browser(authorize_url(ep, cfg, state, challenge))
+            url = authorize_url(ep, cfg, state, challenge)
+            if show_link is not None:
+                show_link(url)
+            open_browser(url)
             deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
             while "done" not in result:
                 if time.monotonic() >= deadline:

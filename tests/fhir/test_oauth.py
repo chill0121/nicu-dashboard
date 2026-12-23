@@ -266,6 +266,24 @@ def test_token_http_error_reports_step_and_status_only(monkeypatch, memory_keyri
     assert "BODY-SENTINEL" not in msg and "fhir.example.test" not in msg
 
 
+def test_login_link_is_shown_before_the_browser_opens(monkeypatch, memory_keyring):
+    from nicu.fhir import oauth
+
+    seen = []
+    _FakeServer.paths, _FakeServer.instances = [], []
+    monkeypatch.setattr(oauth, "HTTPServer", _FakeServer)
+    monkeypatch.setattr(oauth, "discover", lambda http, base: EP)
+
+    def browser(url):
+        seen.append(("browser", url))
+        _FakeServer.paths = ["/callback?error=access_denied"]
+
+    with pytest.raises(oauth.LoginError):
+        oauth.run_local_login(CFG, TokenStore("svc-link"), "k", open_browser=browser,
+                              show_link=lambda url: seen.append(("shown", url)))
+    assert [k for k, _ in seen] == ["shown", "browser"] and seen[0][1] == seen[1][1]
+
+
 def test_run_local_login_error_param_not_in_message(monkeypatch, memory_keyring):
     from nicu.fhir.oauth import LoginError
 

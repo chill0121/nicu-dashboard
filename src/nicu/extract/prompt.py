@@ -60,7 +60,7 @@ Total", for example "24 Hour Total | 256(168.4)": total_ml_24h is the mL (256) a
 the number in parentheses (168.4), from the cell right after the label. The quote is that one row \
 (never text from two rows).
 - idfs: at most 5 Infant-Driven Feeding Scale scores ("IDFS Readiness: 2", "IDFS Quality: 3"), \
-wherever in the note they appear: readiness 1 to 5, quality 1 to 4, -1 when one is not \
+wherever in the note they appear: readiness 1 to 5, quality 1 to 5, -1 when one is not \
 stated. Each score is the digit right after its own "IDFS Readiness" or "IDFS Quality" label; \
 a blank label gives -1. The quote holds those labels with their numbers.
 - brady_status: events when the note reports bradycardia, apnea or desaturation events; \

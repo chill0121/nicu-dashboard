@@ -131,7 +131,7 @@ def test_prompt_version_is_v4():
     "feeding_order", "ordered", "never put an order in feeds", "infuse over (min)",
     "pump feeding", "not_stated unless the quote names the route",
     # IDFS and intake
-    "readiness 1 to 5", "quality 1 to 4", "24 hour total", "the quote may span lines",
+    "readiness 1 to 5", "quality 1 to 5", "24 hour total", "the quote may span lines",
     # brady
     "a/b/d", "abd", "b/d", "stim event", "apneic event", "desat", "self-resolved",
     "none_reported", "not_mentioned", "count_stated", "occasional",

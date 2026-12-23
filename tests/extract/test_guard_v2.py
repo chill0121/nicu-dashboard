@@ -86,6 +86,12 @@ def test_idfs_quote_may_span_lines_and_is_kept():
     assert drops == {} and (kept.idfs[0].readiness, kept.idfs[0].quality) == (2, 3)
 
 
+def test_idfs_quality_goes_up_to_five():
+    note = "IDFS Readiness: 4 IDFS Quality: 5"
+    kept, drops = apply_guard(facts(idfs=[idfs(4, 5, note)]), note)
+    assert drops == {} and kept.idfs[0].quality == 5
+
+
 def test_idfs_with_one_score_is_kept():
     kept, drops = apply_guard(facts(idfs=[idfs(2, None, "IDFS Readiness: 2")]), RN_NOTE)
     assert drops == {} and kept.idfs[0].quality is None
@@ -95,14 +101,14 @@ def test_idfs_with_one_score_is_kept():
     (idfs(3, 2), "number_not_in_quote"),  # swapped scores
     (idfs(2, 4), "number_not_in_quote"),
     (idfs(6, 3, "IDFS Readiness: 6 IDFS Quality: 3"), "out_of_range"),
-    (idfs(2, 5, "IDFS Readiness: 2 IDFS Quality: 5"), "out_of_range"),
+    (idfs(2, 6, "IDFS Readiness: 2 IDFS Quality: 6"), "out_of_range"),
     (idfs(0, 3, "IDFS Readiness: 0 IDFS Quality: 3"), "out_of_range"),
     (idfs(None, None), "number_not_in_quote"),
     (idfs(2, None, "Pump feeding over 90 minutes, score 2"), "label_missing"),
     (idfs(2, 3, "IDFS Readiness: 2 IDFS Quality: 4"), "quote_not_in_note"),
 ])
 def test_idfs_rejections(item, reason):
-    note = (RN_NOTE + "IDFS Readiness: 6 IDFS Quality: 3. IDFS Readiness: 2 IDFS Quality: 5.\n"
+    note = (RN_NOTE + "IDFS Readiness: 6 IDFS Quality: 3. IDFS Readiness: 2 IDFS Quality: 6.\n"
             "IDFS Readiness: 0 IDFS Quality: 3.\nPump feeding over 90 minutes, score 2")
     d = guard_details(facts(idfs=[item]), note)
     assert d.facts.idfs == [] and nonzero(d) == {("idfs", reason): 1}

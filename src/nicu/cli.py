@@ -173,6 +173,11 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _show_login_link(url: str) -> None:
+    print("Opening MyChart in your browser. If it does not open, paste this link into a browser"
+          f" on this Mac within 5 minutes:\n\n{url}\n", flush=True)
+
+
 def _cmd_auth(cfg: Config, args) -> int:
     patient = next((p for p in cfg.patients if p.key == args.patient_key), None)
     if patient is None:
@@ -182,7 +187,8 @@ def _cmd_auth(cfg: Config, args) -> int:
     previous = store.load(patient.key)
     try:
         tokens = run_local_login(
-            cfg.fhir, store, patient.key, signing_keys=SigningKeyStore(cfg.keychain_service)
+            cfg.fhir, store, patient.key, signing_keys=SigningKeyStore(cfg.keychain_service),
+            show_link=_show_login_link,
         )
     except LoginError as exc:  # project-authored message, safe to print
         print(f"Authorization failed: {exc}")
