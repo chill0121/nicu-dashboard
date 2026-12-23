@@ -52,7 +52,7 @@ def test_rebuild_keeps_note_facts_followup_review_and_note_sourced_rows(conn):
         INSERT INTO measurements VALUES ('twin_a','weight',1400,'g','2026-01-01T00:00:00Z','note','d1','q');
         INSERT INTO measurements VALUES ('twin_a','weight',9999,'g','2026-01-01T00:00:00Z','api','old',NULL);
         INSERT INTO feeds VALUES ('twin_a','d1','2026-01-01T00:00:00Z',30,NULL,'ng','EBM','q');
-        INSERT INTO brady_events VALUES ('twin_a','d1','2026-01-01T00:00:00Z',1,NULL,NULL,NULL,'q',NULL,1);
+        INSERT INTO brady_events VALUES ('twin_a','d1','2026-01-01T00:00:00Z',1,NULL,NULL,NULL,'q',NULL,1,'current');
         INSERT INTO note_facts VALUES ('twin_a','d1','v','p','m','ok','{}',1,1,0.0,'2026-01-01T00:00:00Z',NULL,NULL,NULL);
         INSERT INTO followup_review VALUES ('k','twin_a','me','2026-01-01T00:00:00Z');
         """

@@ -56,7 +56,7 @@ def test_golden_corpus_is_large_enough():
 def test_guard_outputs_identical_to_before(case):
     facts = NoteFacts.model_validate(case["facts"])
     kept, drops = apply_guard(facts, case["note"])
-    assert json.loads(kept.model_dump_json()) == case["out"]
+    assert kept == NoteFacts.model_validate(case["out"])  # recorded before facts-v4: new fields default
     assert drops == case["drops"]
     detail = guard_details(facts, case["note"])
     assert detail.facts == kept and detail.drops == drops
@@ -77,7 +77,7 @@ def test_reasons_add_up_to_the_drop_counts(case):
 # --- fixed shape ----------------------------------------------------------------------
 def test_reason_vocabulary_is_fixed():
     assert FAMILIES == ("measurements", "feeds", "brady", "events", "resp", "idfs",
-                        "feeding_order", "intakes")
+                        "feeding_order", "intakes", "oral_total", "crib", "caffeine")
     assert REASONS == (
         "quote_not_in_note", "quote_too_short", "number_not_in_quote", "unit_missing",
         "unit_mismatch", "out_of_range", "lb_oz_unsupported", "negated", "count_mismatch",
@@ -86,7 +86,8 @@ def test_reason_vocabulary_is_fixed():
         "date_not_captured", "row_span",
     )
     assert NULLING_REASONS == ("ungrounded_text", "period_not_time_span")
-    assert UNGROUNDED_FIELDS == ("time_text", "event_date_text", "period_text", "route", "count")
+    assert UNGROUNDED_FIELDS == ("time_text", "event_date_text", "period_text", "route", "count",
+                                 "due_text", "date_text")
     d = guard_details(_facts(), NOTE)
     assert list(d.reasons) == list(FAMILIES)
     for fam in FAMILIES:
@@ -177,7 +178,7 @@ def test_ungrounded_brady_time_text_is_nulled_and_split_by_field():
     d = _only("brady_events", {**BRADY, "time_text": "03:00"})
     assert _nonzero(d.reasons) == {("brady", "ungrounded_text"): 1}
     assert d.ungrounded_by_field == {"time_text": 1, "event_date_text": 0, "period_text": 0,
-                                     "route": 0, "count": 0}
+                                     "route": 0, "count": 0, "due_text": 0, "date_text": 0}
     assert d.drops == {UNGROUNDED: 1}
 
 

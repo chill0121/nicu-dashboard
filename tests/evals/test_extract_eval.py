@@ -81,9 +81,9 @@ def test_only_the_listed_keys_of_an_item_are_scored():
 
 # --- the set itself ------------------------------------------------------------------
 def test_set_size_split_and_ids():
-    assert len(CASES) >= 30 and len({c.id for c in CASES}) == len(CASES)
+    assert len(CASES) >= 40 and len({c.id for c in CASES}) == len(CASES)
     held = [c for c in CASES if c.split == "holdout"]
-    assert {c.split for c in CASES} == {"tune", "holdout"} and 8 <= len(held) <= 12
+    assert {c.split for c in CASES} == {"tune", "holdout"} and 10 <= len(held) <= 14
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
@@ -156,3 +156,27 @@ def test_holdout_failures_are_counted_but_not_detailed():
     report = extract_run.format_report(saved, CASES)
     assert held.id not in report
     assert held.id in extract_run.format_report(saved, CASES, show_holdout=True)
+
+
+# --- facts-v4 fields -----------------------------------------------------------------
+V4 = Case("v4", "", "Brady at 01:10, self-resolved. Hearing screen scheduled for 11/24.",
+          {"brady_status": "events",
+           "brady_events": [{"time_text": "01:10", "kind": "current", "quote": "Brady at 01:10, self-resolved"}],
+           "events": [Ev("Hearing screen scheduled for 11/24", "hearing screen", ("test_planned",), True,
+                         due="11/24", topic="hearing_screen")]})
+
+
+def test_kind_and_followup_details_are_scored_apart_from_the_item():
+    good = answer_key(V4).model_dump()
+    assert ("brady_kind", "correct") in outcomes(V4, NoteFacts(**good))
+    assert ("followup_details", "correct") in outcomes(V4, NoteFacts(**good))
+    good["brady_events"][0]["kind"] = "standing"
+    good["events"][0]["due_text"] = None
+    got = outcomes(V4, NoteFacts(**good))
+    assert ("brady_events", "correct") in got and ("events", "correct") in got
+    assert ("brady_kind", "wrong") in got and ("followup_details", "wrong") in got
+
+
+def test_unasked_crib_caffeine_or_oral_total_is_extra():
+    facts = edit(V4, crib={"quote": "q", "type": "isolette"})
+    assert ("crib", "extra") in outcomes(V4, facts)

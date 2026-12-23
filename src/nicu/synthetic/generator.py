@@ -36,6 +36,8 @@ from nicu.ai.text import html_to_text
 from nicu.config import PatientConfig
 from nicu.extract.schema import (
     BradyEvent,
+    Caffeine,
+    Crib,
     Feed,
     FeedingOrder,
     IdfsScore,
@@ -43,6 +45,7 @@ from nicu.extract.schema import (
     NoteEvent,
     NoteFacts,
     NoteMeasurement,
+    OralTotal,
     RespSupport,
 )
 
@@ -57,6 +60,7 @@ _UCUM = "http://unitsofmeasure.org"
 
 CONFLICT_DAY = 5
 ONLY_THERAPY_DAY = 8
+CAFFEINE_STOP_DAY = 10
 NO_EVENTS_DAY = 10
 FIRST_TIMED_DAY = 2
 UNTIMED_DAY = 4
@@ -113,6 +117,7 @@ class _Note:
         self.brady: list[BradyEvent] = []
         self.meas: list[NoteMeasurement] = []
         self.resp: RespSupport | None = None
+        self.care: dict = {}  # oral_total, crib, caffeine
         self.events: list[NoteEvent] = []
 
     def say(self, sentence: str) -> str:
@@ -144,6 +149,7 @@ class _Note:
             measurements=self.meas,
             respiratory_support=self.resp,
             events=self.events,
+            **self.care,
         )
 
 
@@ -231,7 +237,9 @@ def _nurse_note(rng, label, d, day_label, shift, kind, feeds_n, timed_override=N
         note.say(f"IDFS Quality: {qual}")
         note.idfs.append(IdfsScore(readiness=r, quality=qual,
                                    quote=f"IDFS Readiness: {r} IDFS Quality: {qual}"))
-    note.say("Temperature stable in the isolette, skin intact.")
+    where, bed = ("open_crib", "open crib") if d >= 12 else ("isolette", "isolette")
+    note.care["crib"] = Crib(type=where, quote=f"Temperature stable in the {bed}")
+    note.say(f"Temperature stable in the {bed}, skin intact.")
     return note, count
 
 
@@ -294,7 +302,7 @@ def _md_note(rng, label, d, days, weight, plan_kind, total, patient_idx, day: da
         note.say(bq + ".")
         oq = "Continues to have occasional events, self-resolved"
         note.brady.append(BradyEvent(count=None, count_stated=False, time_text=None, period_text=None,
-                                     stimulation="not_stated", quote=oq))
+                                     stimulation="not_stated", quote=oq, kind="standing"))
         note.say(oq + ".")
     if last_event_day is not None:  # copy-forward: the same dated line in every later note
         stamp = f"{last_event_day.month}/{last_event_day.day}"
@@ -326,13 +334,38 @@ def _md_note(rng, label, d, days, weight, plan_kind, total, patient_idx, day: da
             total_ml_24h=2 * shift_ml, ml_per_kg_24h=total_per_kg,
             quote=f"24 Hour Total | {2 * shift_ml}({total_per_kg})",
         ))
+    if d >= 8:
+        ml = 8 * volume
+        by_mouth = round(ml * min(0.06 * (d - 7), 0.8))
+        pct = round(100 * by_mouth / ml)
+        q = f"PO total past 24 hours {by_mouth} mL ({pct}%)"
+        note.care["oral_total"] = OralTotal(volume_ml=by_mouth, percent=pct, period="24h", quote=q)
+        note.say(q + ".")
+    if d >= CAFFEINE_STOP_DAY:
+        off = day - timedelta(days=d - CAFFEINE_STOP_DAY)
+        stamp = f"{off.month}/{off.day}"
+        q = f"Caffeine discontinued {stamp}"
+        note.care["caffeine"] = Caffeine(status="stopped", date_text=stamp, quote=q)
+        note.say(q + ".")
+    elif d >= 1:
+        q = "Continues on caffeine"
+        note.care["caffeine"] = Caffeine(status="on", date_text=None, quote=q)
+        note.say(q + " for apnea of prematurity.")
+    if d >= days - 4:  # reworded each day, one booked date: must show once
+        booked = day + timedelta(days=days + 3 - d)
+        stamp = f"{booked.month}/{booked.day}"
+        q = f"{('Eye exam booked for', 'ROP exam scheduled')[d % 2]} {stamp}"
+        note.events.append(NoteEvent(category="test_planned", needs_followup=True, quote=q,
+                                     due_text=stamp, topic="eye_exam"))
+        note.say(q + ".")
     if d == 3 + patient_idx:
         q = "Started phototherapy for hyperbilirubinemia"
         note.events.append(NoteEvent(category="phototherapy", needs_followup=False, quote=q))
         note.say(q + ".")
     if d == 6 + patient_idx:
         q = "Plan: repeat head ultrasound next week and follow up the result"
-        note.events.append(NoteEvent(category="test_planned", needs_followup=True, quote=q))
+        note.events.append(NoteEvent(category="test_planned", needs_followup=True, quote=q,
+                                     due_text="next week", topic="head_ultrasound"))
         note.say(q + ".")
     if d == 9:
         q = "Caffeine dose increased for apnea of prematurity"

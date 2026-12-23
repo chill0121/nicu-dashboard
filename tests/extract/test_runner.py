@@ -573,7 +573,7 @@ def test_raw_json_keeps_pre_guard_facts_and_facts_json_only_guarded(tmp_path):
     assert guard["measurements"] == 1
     assert guard["reasons"]["measurements"]["quote_not_in_note"] == 1
     assert set(guard["ungrounded_by_field"]) == {"time_text", "event_date_text", "period_text",
-                                                 "route", "count"}
+                                                 "route", "count", "due_text", "date_text"}
     for key in GUARD_KEYS:
         assert type(guard[key]) is int
 
@@ -617,7 +617,7 @@ def test_real_sdk_wire_body(tmp_path):
     req = requests[0]
     assert req.url.host == "api.anthropic.com" and req.url.path == "/v1/messages"
     body = json.loads(req.content)
-    assert body["model"] == "claude-sonnet-5-5" == MODEL
+    assert body["model"] == "claude-sonnet-5-6" == MODEL
     assert body["output_config"]["effort"] == "low"
     assert body["output_config"]["format"]["type"] == "json_schema"
     assert "thinking" not in body and "tool_choice" not in body and "tools" not in body
@@ -765,7 +765,8 @@ def test_other_4xx_errors_do_not_stop_the_run(tmp_path):
 
 def test_v2_guard_keys_are_fixed():
     assert GUARD_KEYS == ("feeds", "brady_events", "measurements", "events", "idfs", "intakes",
-                          "respiratory_support", "feeding_order", "brady_status",
+                          "respiratory_support", "feeding_order", "oral_total", "crib", "caffeine",
+                          "brady_status",
                           "ungrounded_fields", "duplicates", "other")
 
 

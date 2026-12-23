@@ -486,7 +486,7 @@ def test_reasons_section_sums_guard_json(tmp_path):
     assert reasons["by_family"]["brady"]["count_mismatch"] == 4
     assert reasons["by_family"]["brady"]["period_out_of_scope"] == 1
     assert r["ungrounded_by_field"] == {"time_text": 4, "event_date_text": 0, "period_text": 0,
-                                        "route": 2, "count": 0}
+                                        "route": 2, "count": 0, "due_text": 0, "date_text": 0}
     assert list(r["ungrounded_by_field"]) == list(UNGROUNDED_FIELDS)
     out = format_report({"twin_a": r})
     assert "guard drop reasons" in out and "unit_missing=3" in out

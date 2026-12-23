@@ -23,6 +23,7 @@ _WHY = {
     brady.FLAG_COUNT: "the largest stated count of one note for the day",
     brady.FLAG_SOME: "an event row for the day has no stated count",
     brady.FLAG_NONE: "a note of the day states none for the whole day",
+    brady.FLAG_STANDING: "only a general 'occasional events' remark; not an event and not a zero",
     brady.FLAG_NONE_PARTIAL: "none stated for one shift or part of the day only; not a zero",
 }
 
@@ -30,6 +31,8 @@ _WHY = {
 def _treatment(r: brady.TracedRow, day: date) -> str:
     if r.treatment == "undatable":
         return "ignored: undatable"
+    if r.treatment == "standing":
+        return "not an event: a general remark"
     if r.treatment == "no_count":
         return "ignored: no event count"
     if r.treatment == "copy-forward":

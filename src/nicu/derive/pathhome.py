@@ -1,0 +1,81 @@
+"""What the notes last said about the usual steps toward going home.
+
+Each value is the newest note statement at or before `now`, never a judgement: the page
+says when it was written and that the care team decides. Percent trend: the last stated
+percent by mouth per local day over the last 7 days, whole-day totals only.
+
+Bed and caffeine come from doctors' and nurses' notes when any state them: therapists' notes
+carry copied background that can be days old. A percent by mouth is preferred to a newer
+total in mL alone, as long as it is recent (PERCENT_KEEP).
+"""
+
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from nicu.derive.brady import parse_event_date
+from nicu.derive.timeutil import local_day, today
+from nicu.derive.visits import NAIVE_NOTE_TIME, NAIVE_NOW, aware_utc
+
+TREND_DAYS = 7
+PERCENT_KEEP = timedelta(hours=36)
+CHARTING_ROLES = frozenset({"physician_neonatology", "physician_other", "nurse"})
+
+
+@dataclass(frozen=True)
+class Status:
+    value: str
+    at: str
+    doc_id: str
+    day: date | None = None  # the date the note gives for it ("stopped 11/11")
+
+
+@dataclass(frozen=True)
+class Oral:
+    volume_ml: float | None
+    percent: float | None
+    period: str
+    at: str
+    doc_id: str
+
+
+@dataclass(frozen=True)
+class PathHome:
+    oral: Oral | None = None
+    crib: Status | None = None
+    caffeine: Status | None = None
+    oral_percents: list[float] = field(default_factory=list)  # oldest first
+
+
+def _instant(ts: str) -> datetime:
+    return aware_utc(datetime.fromisoformat(ts), NAIVE_NOTE_TIME)
+
+
+def _rows(conn, sql: str, key: str, now: datetime) -> list[sqlite3.Row]:
+    """Rows at or before `now`, oldest first."""
+    rows = [r for r in conn.execute(sql, (key,)) if _instant(r["at"]) <= now]
+    return sorted(rows, key=lambda r: (_instant(r["at"]), r["doc_id"]))
+
+
+def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> PathHome:
+    now = aware_utc(now, NAIVE_NOW)
+    roles = dict(conn.execute("SELECT doc_id, role FROM visits WHERE patient_key=?", (key,)).fetchall())
+    newest: dict[str, Status] = {}
+    stated = _rows(conn, "SELECT * FROM care_status WHERE patient_key=? AND at IS NOT NULL", key, now)
+    for r in sorted(stated, key=lambda r: roles.get(r["doc_id"]) in CHARTING_ROLES):  # stable: these win
+        newest[r["kind"]] = Status(r["value"], r["at"], r["doc_id"],
+                                   parse_event_date(r["date_text"], local_day(r["at"], tz)))
+    totals = _rows(conn, "SELECT * FROM oral_totals WHERE patient_key=? AND at IS NOT NULL", key, now)
+    whole = [r for r in totals if r["period"] != "shift"]
+    start = today(now, tz) - timedelta(days=TREND_DAYS - 1)
+    by_day = {local_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
+    last = (whole or totals or [None])[-1]
+    percents = [r for r in whole if r["percent"] is not None]
+    if percents and _instant(last["at"]) - _instant(percents[-1]["at"]) <= PERCENT_KEEP:
+        last = percents[-1]
+    return PathHome(
+        oral=Oral(last["volume_ml"], last["percent"], last["period"], last["at"], last["doc_id"])
+        if last is not None else None,
+        crib=newest.get("crib"), caffeine=newest.get("caffeine"),
+        oral_percents=[p for d, p in sorted(by_day.items()) if d >= start],
+    )

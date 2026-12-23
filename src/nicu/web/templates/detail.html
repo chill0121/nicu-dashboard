@@ -24,6 +24,7 @@
 <nav aria-label="On this page">
   <ul class="plain jump">
     <li><a class="subj-followups" href="#followups">Follow-ups</a></li>
+    {% if vm.steps %}<li><a class="subj-home" href="#pathhome">Path home</a></li>{% endif %}
     {% if vm.summary %}<li><a class="subj-summary" href="#summary">Stay summary</a></li>{% endif %}
     <li><a class="subj-growth" href="#growth">Growth</a></li>
     {% if vm.has_data %}
@@ -45,6 +46,21 @@
     {{ m.brady_stat(vm.card) }}
     {{ m.feeding_stat(vm.card) }}
   </dl>
+</section>
+{% endif %}
+
+{% if vm.steps %}
+<section id="pathhome" class="panel subj-home" aria-labelledby="h-pathhome">
+  <h2 id="h-pathhome">Path home</h2>
+  <dl class="steps">
+    {% for s in vm.steps %}
+    <div><dt>{{ s.label }}</dt>
+      <dd><span class="step-value{% if s.value in ("not stated", "no dates in the notes") %} is-empty{% endif %}">{{ s.value }}</span>
+        {%- if s.sub %} <span class="step-sub">{{ s.sub }}</span>{% endif %}
+        {%- if s.trend %} <span class="step-sub">by day: {% for v in s.trend %}{{ fmt_num(v) }}{{ ", " if not loop.last else "%" }}{% endfor %}</span>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+  <p class="muted">What the notes last said. The care team decides when it is time to go home.</p>
 </section>
 {% endif %}
 

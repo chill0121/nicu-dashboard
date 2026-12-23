@@ -16,11 +16,12 @@ from nicu.extract.schema import (
 
 from .samples import INJECTION, NAME, NOTE, SENTINELS, payload
 
-FREE_TEXT_FIELDS = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote"}
+FREE_TEXT_FIELDS = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote",
+                    "due_text", "date_text"}
 
 
 def test_prompt_version():
-    assert PROMPT_VERSION == "facts-v3"
+    assert PROMPT_VERSION == "facts-v4"
 
 
 def test_validates_canned_example():
@@ -124,7 +125,8 @@ def test_schema_is_transform_schema_with_every_field_required():
                 prop.pop("description", None)  # pydantic defaults ("{default: ...}")
     assert OUTPUT_SCHEMA == expected
     assert OUTPUT_SCHEMA["type"] == "object"
-    v2 = {"idfs", "feeding_order", "intakes", "brady_status", "brady_none_quote"}
+    v2 = {"idfs", "feeding_order", "intakes", "brady_status", "brady_none_quote",
+          "oral_total", "crib", "caffeine"}
     assert set(OUTPUT_SCHEMA["properties"]) == set(payload()) | v2
     objects = [n for _, n in _walk(OUTPUT_SCHEMA) if isinstance(n, dict) and "properties" in n]
     assert len(objects) >= 9

@@ -56,21 +56,24 @@ MIN_QUOTE_ALNUM = 8
 MIN_QUOTE_WORDS = 2
 MIN_NONE_QUOTE_ALNUM = 5  # brady_none_quote only ("No A/B/D's")
 LIST_FIELDS = ("feeds", "brady_events", "measurements", "events", "idfs", "intakes")
-SINGLE_FIELDS = ("respiratory_support", "feeding_order")
+SINGLE_FIELDS = ("respiratory_support", "feeding_order", "oral_total", "crib", "caffeine")
 STATUS = "brady_status"  # drop key: a none_reported status that could not be verified
 # Displayed free-text fields that must appear inside their item's own quote.
-GROUNDED_TEXT = {"brady_events": ("time_text", "event_date_text", "period_text")}
+GROUNDED_TEXT = {"brady_events": ("time_text", "event_date_text", "period_text"),
+                 "events": ("due_text",), "caffeine": ("date_text",)}
 UNGROUNDED = "ungrounded_fields"
+MAX_ORAL_ML = 1000  # a whole day by mouth
 VOLUME_NULLED = "volume_ml_per_feed:"  # internal marker: a feeding-order volume nulled
 DUPLICATES = "duplicates"
 # Drop reasons: fixed vocabulary, per field family. period_out_of_scope: the guard drops
 # rows whose period is recognized as longer than 24 hours; the derived report adds the
 # kept brady rows that the tracker still excludes for their period.
 FAMILIES = ("measurements", "feeds", "brady", "events", "resp", "idfs", "feeding_order",
-            "intakes")  # fmt: skip
+            "intakes", "oral_total", "crib", "caffeine")  # fmt: skip
 FAMILY_OF = {"measurements": "measurements", "feeds": "feeds", "brady_events": "brady",
              "events": "events", "respiratory_support": "resp", "idfs": "idfs",
-             "feeding_order": "feeding_order", "intakes": "intakes", STATUS: "brady"}
+             "feeding_order": "feeding_order", "intakes": "intakes", "oral_total": "oral_total", "crib": "crib",
+             "caffeine": "caffeine", STATUS: "brady"}
 REASONS = (
     "quote_not_in_note", "quote_too_short", "number_not_in_quote", "unit_missing",
     "unit_mismatch", "out_of_range", "lb_oz_unsupported", "negated", "count_mismatch",
@@ -80,7 +83,8 @@ REASONS = (
 )  # fmt: skip
 # Reasons that null a field on a kept item (not item drops).
 NULLING_REASONS = ("ungrounded_text", "period_not_time_span")
-UNGROUNDED_FIELDS = ("time_text", "event_date_text", "period_text", "route", "count")
+UNGROUNDED_FIELDS = ("time_text", "event_date_text", "period_text", "route", "count", "due_text",
+                     "date_text")
 MAX_BRADY_COUNT = 50
 RANGES = {
     "weight_g": (300.0, 8000.0),
@@ -198,6 +202,7 @@ _INTAKE_LABEL_RX = re.compile(_INTAKE_LABEL)
 _INTAKE_ROW_LABEL = re.compile(r"(?<![a-z])(?:ng|gt|po|intake)(?![a-z])|ml/kg")
 _CELL_PAIR = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*\(\s*(\d+(?:\.\d+)?)\s*\)\s*$")
 SHIFT_SUM_TOLERANCE_ML = 1.0
+TOTAL_HEADING_LINES = 8  # how far above a table row its "Shift | ..." heading may be
 _ROUTE_WORDS = {
     "tube": re.compile(r"(?<![a-z])(?:gavage|ng|og|ngt|ogt|nj|tube|tubes|nasogastric|"
                        r"orogastric|g-tube|gt|gastrostomy)(?![a-z])"),
@@ -592,6 +597,31 @@ def _shift_row_reason(total, per_kg, quote_n: str) -> str | None:
     return "pair_mismatch"
 
 
+def _day_total_cell(quote_n: str, lines: list | None) -> tuple[float, float] | None:
+    """Third layout: the (mL, mL/kg) under the first "24 Hour Total" heading for the quoted row.
+
+    The heading is the note's own "Shift | 0700-1459 | ... | 24 Hour Total | ..." line just above
+    the row. Tables list the finished day first and today second, so only the first total
+    counts; when it is the only one, the last shift before it must be filled in (else the day
+    is unfinished). The quote must start the row and reach that cell."""
+    for i, line in enumerate(lines or []):
+        if not line.norm.startswith(quote_n):
+            continue
+        row = [c.strip() for c in line.norm.split("|")]
+        for head in reversed(lines[max(0, i - TOTAL_HEADING_LINES):i]):
+            cols = [c.strip() for c in head.norm.split("|")]
+            if cols[0] != "shift" or "24 hour total" not in cols:
+                continue
+            at = cols.index("24 hour total")
+            if len(row) != len(cols) or quote_n.count("|") < at:
+                break
+            if cols.count("24 hour total") == 1 and not row[at - 1]:
+                break
+            m = _CELL_PAIR.match(row[at])
+            return (float(m.group(1)), float(m.group(2))) if m else None
+    return None
+
+
 def _intake_reason(item, quote_n: str, lines: list | None) -> str | None:
     """The quote lies on one line of the note (a row), so it can never stitch two rows
     together, and the values are either the "A(B)" pair right after a "24 Hour Total"
@@ -610,12 +640,46 @@ def _intake_reason(item, quote_n: str, lines: list | None) -> str | None:
     if lines is not None and not any(_contains(quote_n, line) for line in lines):
         return "row_span"
     if not labelled:
+        cell = _day_total_cell(quote_n, lines)
+        if cell and (total is None or _same(cell[0], total)) and (per_kg is None or _same(cell[1], per_kg)):
+            return None
         return _shift_row_reason(total, per_kg, quote_n)
     for m in _INTAKE_PAIR.finditer(quote_n):
         a, b = float(m.group(1)), float(m.group(2))
         if (total is None or _same(a, total)) and (per_kg is None or _same(b, per_kg)):
             return None
     return "pair_mismatch"
+
+
+_ORAL = re.compile(r"(?<![a-z])(?:po|p\.o\.|oral|orally|nippled?|nippling|bottled?|by mouth)(?![a-z])")
+_PERCENT = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:%|percent\b)")
+_CRIB = {
+    "open_crib": re.compile(r"\bcrib|bassinet"),
+    "isolette": re.compile(r"isolette|incubator|giraffe"),
+    "radiant_warmer": re.compile(r"warmer"),
+}
+_CAFFEINE = re.compile(r"caffeine|cafcit")
+
+
+def _oral_reason(item, quote_n: str, lines: list | None = None) -> str | None:
+    if item.volume_ml is None and item.percent is None:
+        return "number_not_in_quote"
+    if not _ORAL.search(quote_n):
+        return "label_missing"
+    if item.percent is not None:
+        if not 0 <= item.percent <= 100:
+            return "out_of_range"
+        if not any(_same(item.percent, float(m)) for m in _PERCENT.findall(quote_n)):
+            return "number_not_in_quote"
+    if item.volume_ml is not None:
+        if not 0 <= item.volume_ml <= MAX_ORAL_ML:
+            return "out_of_range"
+        cell = _day_total_cell(quote_n, lines) if item.period != "shift" else None
+        if cell and _same(cell[0], item.volume_ml):
+            return None
+        if not any(_same(item.volume_ml, v) for v in _numbers_with_unit(quote_n, "ml")):
+            return _number_reason(quote_n, item.volume_ml)
+    return None
 
 
 def _value_reason(field: str, item, quote_n: str, lines: list | None = None) -> str | None:
@@ -640,6 +704,14 @@ def _value_reason(field: str, item, quote_n: str, lines: list | None = None) -> 
         return _intake_reason(item, quote_n, lines)
     if field == "feeding_order":
         return _order_reason(item, quote_n)
+    if field == "oral_total":
+        return _oral_reason(item, quote_n, lines)
+    if field == "crib":
+        rx = _CRIB.get(item.type)
+        return None if rx is not None and rx.search(quote_n) else "label_missing"
+    if field == "caffeine":
+        named = item.status != "not_stated" and _CAFFEINE.search(quote_n)
+        return None if named else "label_missing"
     return None
 
 

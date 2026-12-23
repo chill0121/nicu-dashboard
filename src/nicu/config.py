@@ -43,7 +43,7 @@ class FhirConfig:
 
 @dataclass(frozen=True)
 class AiConfig:
-    model: str = "claude-sonnet-5-5"
+    model: str = "claude-sonnet-5-6"  # facts-v4 is over Sonnet 5.5's schema limit
     max_notes_per_run: int = 60
     max_usd_per_run: float = 2.0
     max_workers: int = 4

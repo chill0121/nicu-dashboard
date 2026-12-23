@@ -68,7 +68,7 @@ def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple
     for b in facts.brady_events:
         rows["brady_events"].append((doc_id, at, b.count, b.time_text, b.stimulation,
                                      b.period_text, b.quote, b.event_date_text,
-                                     int(b.count_stated)))  # fmt: skip
+                                     int(b.count_stated), b.kind))  # fmt: skip
     rows["brady_status"].append((doc_id, at, facts.brady_status, facts.brady_none_quote))
     for i in facts.idfs:
         rows["idfs_scores"].append((doc_id, at, i.readiness, i.quality, i.quote))
@@ -80,10 +80,19 @@ def _rows(doc_id: str, at: str | None, facts: NoteFacts) -> dict[str, list[tuple
     for n in facts.intakes:
         rows["intakes"].append((doc_id, at, n.total_ml_24h, n.ml_per_kg_24h, n.quote))
     for e in facts.events:
-        rows["note_events"].append((doc_id, at, e.category, int(e.needs_followup), e.quote))
+        rows["note_events"].append((doc_id, at, e.category, int(e.needs_followup), e.quote,
+                                    e.due_text, e.topic))
     if facts.respiratory_support is not None:
         r = facts.respiratory_support
         rows["resp_support"].append((doc_id, at, r.mode, r.quote))
+    if facts.oral_total is not None:
+        t = facts.oral_total
+        rows["oral_totals"].append((doc_id, at, t.volume_ml, t.percent, t.period, t.quote))
+    if facts.crib is not None:
+        rows["care_status"].append((doc_id, at, "crib", facts.crib.type, None, facts.crib.quote))
+    if facts.caffeine is not None:
+        c = facts.caffeine
+        rows["care_status"].append((doc_id, at, "caffeine", c.status, c.date_text, c.quote))
     for m in facts.measurements:
         rows["measurements"].append((m.kind, m.value, UNITS[m.kind], at, doc_id, m.quote))
     return _plain(rows)
@@ -94,8 +103,8 @@ _INSERT = {
     "feeds": "INSERT INTO feeds (patient_key, doc_id, at, volume_ml, duration_min, route, milk,"
     " quote) VALUES (?,?,?,?,?,?,?,?)",
     "brady_events": "INSERT INTO brady_events (patient_key, doc_id, at, count, time_text,"
-    " stimulation, period_text, quote, event_date_text, count_stated)"
-    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+    " stimulation, period_text, quote, event_date_text, count_stated, kind)"
+    " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     "brady_status": "INSERT INTO brady_status (patient_key, doc_id, at, status, quote)"
     " VALUES (?,?,?,?,?)",
     "idfs_scores": "INSERT INTO idfs_scores (patient_key, doc_id, at, readiness, quality, quote)"
@@ -106,7 +115,11 @@ _INSERT = {
     "intakes": "INSERT INTO intakes (patient_key, doc_id, at, total_ml, ml_per_kg, quote)"
     " VALUES (?,?,?,?,?,?)",
     "note_events": "INSERT INTO note_events (patient_key, doc_id, at, category, needs_followup,"
-    " quote) VALUES (?,?,?,?,?,?)",
+    " quote, due_text, topic) VALUES (?,?,?,?,?,?,?,?)",
+    "oral_totals": "INSERT INTO oral_totals (patient_key, doc_id, at, volume_ml, percent, period,"
+    " quote) VALUES (?,?,?,?,?,?,?)",
+    "care_status": "INSERT INTO care_status (patient_key, doc_id, at, kind, value, date_text,"
+    " quote) VALUES (?,?,?,?,?,?,?)",
     "resp_support": "INSERT INTO resp_support (patient_key, doc_id, at, mode, quote)"
     " VALUES (?,?,?,?,?)",
     "measurements": "INSERT INTO measurements (patient_key, kind, value, unit, at, source,"

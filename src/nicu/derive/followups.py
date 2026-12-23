@@ -14,6 +14,10 @@ followup_review, which no rebuild clears, so dedupe keys must be stable:
   item: `at` is the first note time it was seen, `last_seen_at` the latest, and
   source_ref/quote come from that latest note. Stable across amendments and rebuilds
   while the quote stays the same.
+- note:<patient_key>:topic:<topic>:<due date or "undated">  (facts-v4 rows whose topic is one
+  specific test, SPECIFIC_TOPICS): every mention of that test is one item however it is
+  worded; an undated mention joins the latest dated one still to come. Reviews made under
+  the quote key of any of its mentions still count.
 - calc:<patient_key>:weight_down:<local date the decline run started>
 
 followup_review is keyed by dedupe_key alone, so every key carries the patient key to
@@ -70,6 +74,25 @@ CATEGORY_LABELS: dict[str, str] = {
     "other": "Note flagged for follow-up",
 }
 
+TOPIC_LABELS: dict[str, str] = {
+    "eye_exam": "Eye exam",
+    "head_ultrasound": "Head ultrasound",
+    "hearing_screen": "Hearing screen",
+    "newborn_screen": "Newborn screen",
+    "car_seat": "Car seat test",
+    "heart_screen": "Heart screen (CCHD)",
+    "immunization": "Immunization",
+    "blood_test": "Blood test",
+    "imaging": "Imaging",
+    "consult": "Specialist consult",
+    "clinic_visit": "Clinic visit",
+    "lactation": "Lactation visit",
+    "meeting": "Care meeting",
+}
+# Topics that name one test, so differently worded mentions are the same item.
+SPECIFIC_TOPICS = frozenset({"eye_exam", "head_ultrasound", "hearing_screen", "newborn_screen",
+                             "car_seat", "heart_screen"})
+
 _LAB_FLAGS = ("H", "HH", "L", "LL", "A")
 _CRITICAL = frozenset({"HH", "LL"})
 _SAFE_NAME = re.compile(r"[A-Za-z0-9 ,/&()\-.]{1,60}")
@@ -94,6 +117,8 @@ class FollowUp:
     visible_until: str | None = None  # lab days: UTC instant the day leaves the 3-day window
     due: DueDate | None = None  # note items: the upcoming date the quote names
     keep_until: str | None = None  # UTC instant the due date ends (configured zone)
+    topic: str | None = None  # note items read by facts-v4
+    old_keys: tuple[str, ...] = ()  # quote keys of its mentions, for reviews made before topics
 
     def __repr__(self) -> str:
         return (f"FollowUp(dedupe_key={self.dedupe_key!r}, source={self.source!r}, "
@@ -153,35 +178,67 @@ def quote_key(quote: str | None) -> str:
     return hashlib.sha1(norm.encode()).hexdigest()[:12]
 
 
-def _escaped_key(it: FollowUp, key: str) -> str | None:
-    """The key a note item had while quotes were stored with HTML entities ("&lt;")."""
-    if it.source != "note" or not it.quote:
-        return None
-    return f"note:{key}:{it.category}:{quote_key(html.escape(it.quote, quote=False))}"
+def _quote_keys(key: str, quote: str | None) -> list[str]:
+    """Every key a note quote may have been reviewed under: any category, and stored with or
+    without HTML entities ("&lt;")."""
+    texts = {quote_key(quote), quote_key(html.escape(quote or "", quote=False))}
+    return [f"note:{key}:{cat}:{t}" for cat in CATEGORY_LABELS for t in sorted(texts)]
+
+
+def _due(r: sqlite3.Row, tz: str) -> DueDate | None:
+    day = local_day(r["at"], tz)
+    in_quote = find_due(r["quote"], day)
+    if r["topic"] is None:  # read before facts-v4: the quote is all there is
+        return in_quote
+    due = find_due(r["due_text"], day)
+    # the quote keeps "week of" when the date text does not
+    return in_quote if due and in_quote and due.day == in_quote.day else due
+
+
+def _groups(rows, key: str, tz: str) -> dict[str, list[tuple[sqlite3.Row, DueDate | None]]]:
+    """Note rows by dedupe key (module docstring), oldest mention first."""
+    out: dict[str, list] = {}
+    specific: dict[str, list] = {}
+    for r in sorted(rows, key=lambda r: (_instant(r["at"]), r["doc_id"])):
+        if r["topic"] in SPECIFIC_TOPICS:
+            specific.setdefault(r["topic"], []).append((r, _due(r, tz)))
+        else:
+            k = f"note:{key}:{r['category']}:{quote_key(r['quote'])}"
+            out.setdefault(k, []).append((r, _due(r, tz)))
+    for topic, mentions in specific.items():
+        dues = sorted({d.day for _, d in mentions if d})
+        for r, d in mentions:
+            seen = local_day(r["at"], tz)
+            later = [x for x in dues if x >= seen]
+            day = d.day if d else (later[-1] if later else None)
+            k = f"note:{key}:topic:{topic}:{day.isoformat() if day else 'undated'}"
+            out.setdefault(k, []).append((r, d))
+    return out
 
 
 def _note_items(conn: sqlite3.Connection, key: str, tz: str) -> list[FollowUp]:
-    seen: dict[str, list[sqlite3.Row]] = {}
     rows = conn.execute(
-        "SELECT doc_id, at, category, quote FROM note_events "
+        "SELECT doc_id, at, category, quote, due_text, topic FROM note_events "
         "WHERE patient_key=? AND needs_followup=1 AND at IS NOT NULL AND category IS NOT NULL",
         (key,),
     )
-    for r in rows:
-        seen.setdefault(f"note:{key}:{r['category']}:{quote_key(r['quote'])}", []).append(r)
     out = []
-    for dedupe_key, group in seen.items():
-        group.sort(key=lambda r: (_instant(r["at"]), r["doc_id"]))
-        first, latest = group[0], group[-1]
-        cat = first["category"]
-        label = CATEGORY_LABELS.get(cat, CATEGORY_LABELS["other"])
-        due = find_due(latest["quote"], local_day(latest["at"], tz))
+    for dedupe_key, group in _groups(rows, key, tz).items():
+        first, latest = group[0][0], group[-1][0]
+        cat, topic = first["category"], latest["topic"]
+        label = TOPIC_LABELS.get(topic) or CATEGORY_LABELS.get(cat, CATEGORY_LABELS["other"])
+        # "week of 12/28" beats "12/28": the item must not end before the exam happens
+        due = max((d for _, d in group if d), key=lambda d: d.last_day, default=None)
+        dated = next((r for r, d in reversed(group) if d), latest)  # the quote that holds the date
         end = due and datetime.combine(due.last_day + timedelta(days=1), time(), ZoneInfo(tz))
         out.append(
             FollowUp(
-                dedupe_key, "note", cat, label, first["at"], latest["doc_id"],
-                latest["quote"], False, None, None, last_seen_at=latest["at"],
-                due=due, keep_until=end.astimezone(UTC).isoformat() if end else None,
+                dedupe_key, "note", cat, label, first["at"], dated["doc_id"],
+                dated["quote"], False, None, None, last_seen_at=latest["at"],
+                due=due, keep_until=end.astimezone(UTC).isoformat() if end else None, topic=topic,
+                old_keys=tuple(dict.fromkeys(k for r, _ in group for k in (
+                    _quote_keys(key, r["quote"]) if topic in SPECIFIC_TOPICS
+                    else [f"note:{key}:{cat}:{quote_key(html.escape(r['quote'] or '', quote=False))}"]))),
             )
         )  # fmt: skip
     return out
@@ -230,7 +287,7 @@ def compute(
     }
     out = []
     for it in items:
-        r = review.get(it.dedupe_key) or review.get(_escaped_key(it, key))
+        r = next((review[k] for k in (it.dedupe_key, *it.old_keys) if k in review), None)
         if r is not None:
             it = replace(
                 it,

@@ -28,6 +28,8 @@ __all__ = [
     "OUTPUT_SCHEMA",
     "PROMPT_VERSION",
     "BradyEvent",
+    "Caffeine",
+    "Crib",
     "Feed",
     "FeedingOrder",
     "IdfsScore",
@@ -36,11 +38,12 @@ __all__ = [
     "NoteEvent",
     "NoteFacts",
     "NoteMeasurement",
+    "OralTotal",
     "RespSupport",
     "parse_facts",
 ]
 
-PROMPT_VERSION = "facts-v3"
+PROMPT_VERSION = "facts-v4"
 
 AuthorRole = Literal[
     "physician_neonatology",
@@ -66,6 +69,7 @@ MilkType = Literal["mother", "donor", "formula", "fortified", "not_stated"]
 OrderMilk = Literal["mother", "donor", "mixed", "formula", "not_stated"]
 Fortifier = Literal["none", "hmf", "other", "not_stated"]
 BradyStatus = Literal["events", "none_reported", "not_mentioned"]
+BradyKind = Literal["current", "past", "standing"]
 Stimulation = Literal["none", "tactile", "other", "not_stated"]
 MeasurementKind = Literal["weight_g", "length_cm", "head_cm"]
 RespMode = Literal[
@@ -86,6 +90,25 @@ EventCategory = Literal[
     "phototherapy",
     "other",
 ]
+Topic = Literal[
+    "eye_exam",
+    "head_ultrasound",
+    "hearing_screen",
+    "newborn_screen",
+    "car_seat",
+    "heart_screen",
+    "immunization",
+    "blood_test",
+    "imaging",
+    "consult",
+    "clinic_visit",
+    "lactation",
+    "meeting",
+    "other",
+]
+OralPeriod = Literal["24h", "shift", "not_stated"]
+CribType = Literal["open_crib", "isolette", "radiant_warmer", "not_stated"]
+CaffeineStatus = Literal["on", "stopped", "not_stated"]
 
 
 class _Fact(BaseModel):
@@ -120,24 +143,26 @@ class _Fact(BaseModel):
                 yield name, value
 
 
-_FREE_TEXT = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote"}
+_FREE_TEXT = {"quote", "time_text", "period_text", "event_date_text", "brady_none_quote",
+              "due_text", "date_text"}
 
 
 class Feed(_Fact):
+    quote: str
     volume_ml: float | None
     duration_min: float | None
     route: FeedRoute
     milk: MilkType
-    quote: str
 
 
 class IdfsScore(_Fact):
+    quote: str
     readiness: int | None
     quality: int | None
-    quote: str
 
 
 class FeedingOrder(_Fact):
+    quote: str
     cal_per_oz: float | None
     milk: OrderMilk
     fortifier: Fortifier
@@ -146,40 +171,60 @@ class FeedingOrder(_Fact):
     duration_min: float | None
     ml_per_kg_day: float | None
     interval_hours: float | None
-    quote: str
 
 
 class Intake(_Fact):
+    quote: str
     total_ml_24h: float | None
     ml_per_kg_24h: float | None
-    quote: str
 
 
 class BradyEvent(_Fact):
+    quote: str
     count: int | None
     count_stated: bool = True
     time_text: str | None
     event_date_text: str | None = None
     period_text: str | None
     stimulation: Stimulation
-    quote: str
+    kind: BradyKind = "current"
 
 
 class NoteMeasurement(_Fact):
+    quote: str
     kind: MeasurementKind
     value: float
-    quote: str
 
 
 class RespSupport(_Fact):
-    mode: RespMode
     quote: str
+    mode: RespMode
 
 
 class NoteEvent(_Fact):
-    category: EventCategory
-    needs_followup: bool
     quote: str
+    category: EventCategory
+    due_text: str | None = None
+    needs_followup: bool
+    topic: Topic | None = None  # None: read before facts-v4; the model must name one
+
+
+class OralTotal(_Fact):
+    quote: str
+    volume_ml: float | None
+    percent: float | None
+    period: OralPeriod
+
+
+class Crib(_Fact):
+    quote: str
+    type: CribType
+
+
+class Caffeine(_Fact):
+    quote: str
+    date_text: str | None
+    status: CaffeineStatus
 
 
 class NoteFacts(_Fact):
@@ -194,6 +239,9 @@ class NoteFacts(_Fact):
     measurements: list[NoteMeasurement]
     respiratory_support: RespSupport | None
     events: list[NoteEvent]
+    oral_total: OralTotal | None = None
+    crib: Crib | None = None
+    caffeine: Caffeine | None = None
 
 
 def _all_required(node):

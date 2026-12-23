@@ -105,6 +105,8 @@ def _brady(conn, key, tz, now, end):
             text = f"{count} bradycardia event" + ("" if count == 1 else "s")
         elif flag == brady.FLAG_NONE:
             text = "no bradycardia events reported"
+        elif flag == brady.FLAG_STANDING:
+            text = "occasional bradycardia events mentioned, no count or time"
         elif flag == brady.FLAG_NONE_PARTIAL:
             text = "no bradycardia events reported for part of the day"
         else:

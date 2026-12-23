@@ -17,6 +17,7 @@ from nicu.derive import brady, followups
 from nicu.derive.age import age_info
 from nicu.derive.feeding import feeding_card
 from nicu.derive.growth import Point, daily_points, growth
+from nicu.derive.pathhome import path_home
 from nicu.derive.timeutil import local_day
 from nicu.derive.timeutil import today as local_today
 from nicu.derive.visits import NAIVE_NOW, aware_utc, last_seen
@@ -307,6 +308,16 @@ class SummaryVM:
 
 
 @dataclass(frozen=True)
+class StepVM:
+    """One "Path home" row: what the notes last said, and which note said it."""
+
+    label: str
+    value: str
+    sub: str = ""
+    trend: list[float] = field(default_factory=list)  # daily percent by mouth, oldest first
+
+
+@dataclass(frozen=True)
 class DetailVM:
     header: HeaderVM
     followups: list[FollowUpVM]
@@ -320,6 +331,7 @@ class DetailVM:
     has_data: bool = True  # False: nothing at all was read from the notes or flowsheet
     notes_shown: int = NOTES_SHOWN
     card: TwinCardVM | None = None  # the same facts the overview tile shows
+    steps: list[StepVM] = field(default_factory=list)  # "Path home"; empty before any data
 
 
 def fmt_weight(grams: float | None) -> str:
@@ -631,11 +643,13 @@ BRADY_TITLES = {
     brady.FLAG_NONE: "none reported",
     brady.FLAG_SOME: "events noted, count not stated",
     brady.FLAG_NONE_PARTIAL: "none reported for part of the day",
+    brady.FLAG_STANDING: brady.TEXT_STANDING,
 }
 _SINCE_UNIT = re.compile(r"\d+ (min|h|d)")
 
 
 BRADY_NOT_TODAY = "Not in notes today"
+LATER_OCCASIONAL = "later notes mention occasional events"
 BRADY_NOT_YET = "Not in notes yet"
 BRADY_PARTIAL_VALUE = "None noted"
 
@@ -685,6 +699,8 @@ def _brady_full(conn, key: str, tz: str, now: datetime):
         if t.last_event_at is not None and t.time_stated:
             since += f" \u00b7 {_abs_time(t.last_event_at, tz)}"
         text += f". Last event: {since}"
+        if t.standing_since_last:
+            text += f" ({LATER_OCCASIONAL})"
     strip = [(d.strftime("%a"), n, t.day_flags_7d.get(d, brady.FLAG_NOT_STATED))
              for d, n in t.strip_7d]  # fmt: skip
     marks = []
@@ -1105,6 +1121,51 @@ def build_note(
     )
 
 
+def _last_brady(conn, key: str, tz: str, now: datetime) -> StepVM:
+    t = brady.tracker(conn, key, tz, now)
+    since = t.since_last_text
+    if not since:
+        if t.standing_since_last:
+            return StepVM("Last brady", "no date given", "notes mention occasional events")
+        return StepVM("Last brady", NOT_STATED)
+    if _SINCE_UNIT.fullmatch(since):
+        since += " ago"
+    when = f"{_abs_time(t.last_event_at, tz)}, " if t.last_event_at and t.time_stated else ""
+    return StepVM("Last brady", since.removeprefix("last recorded "),
+                  f"{when}from notes, may be incomplete"
+                  + (f"; {LATER_OCCASIONAL}" if t.standing_since_last else ""))
+
+
+def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
+    """The "Path home" rows: newest statements only, never a judgement of readiness."""
+    p = path_home(conn, key, tz, now)
+
+    def note(at: str) -> str:
+        return f"note {fmt_when(_parse(at), now, tz)}"
+
+    def status(label: str, s) -> StepVM:
+        if s is None or s.value in (None, "", "not_stated"):
+            return StepVM(label, NOT_STATED)
+        value = s.value.replace("_", " ")
+        if s.day is not None and s.value == "stopped":
+            value += f" {s.day:%b} {s.day.day}"
+        return StepVM(label, value, note(s.at))
+
+    oral = StepVM("By mouth", NOT_STATED)
+    if p.oral is not None:
+        parts = [f"{_num(p.oral.percent)}%"] if p.oral.percent is not None else []
+        if p.oral.volume_ml is not None:
+            parts.append(f"{_num(p.oral.volume_ml)} mL")
+        span = {"24h": "24 h total, ", "shift": "one shift, "}.get(p.oral.period, "")
+        oral = StepVM("By mouth", " \u00b7 ".join(parts), span + note(p.oral.at),
+                      p.oral_percents if len(p.oral_percents) > 1 else [])
+    today = local_today(now, tz)
+    dated = sorted((i for i in items if i.due and _due_text(i.due, today)), key=lambda i: i.due.day)
+    coming = ", ".join(dict.fromkeys(f"{i.label} {_due_text(i.due, today)}" for i in dated))
+    return [oral, status("Bed", p.crib), status("Caffeine", p.caffeine),
+            _last_brady(conn, key, tz, now), StepVM("Coming up", coming or "no dates in the notes")]
+
+
 def build_detail(
     conn: sqlite3.Connection, cfg: Config, key: str, now: datetime
 ) -> DetailVM:
@@ -1187,6 +1248,7 @@ def build_detail(
             conn, cfg, key, now, {n.doc_id for n in notes}, card.has_data
         ),
         card=card,
+        steps=_steps(conn, key, tz, now, items) if card.has_data else [],
     )
 
 

@@ -500,3 +500,12 @@ Where this section differs from the sections above, **this section wins**.
 - Answers are saved in `out/extract-eval/` (not in git). `--rescore FILE` scores them again for free.
 - Run it before and after every prompt or model change. Change the prompt only against the tuning cases; the held-out cases show whether an improvement is general, and their failures are printed only with `--show-holdout`.
 - New cases are invented from scratch, never edited from a real note.
+
+## 14. Path home and facts-v4 (2026-12-22)
+
+Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
+
+- **New facts:** total taken by mouth, bed type, caffeine status, whether a bradycardia item is current, past or a standing remark, and each follow-up's topic and date.
+- **Standing remarks** ("occasional events", no count or time) are not counted as events and do not move the last event, but they are never hidden: the day reads "occasional events mentioned", a "none reported" becomes partial, and the last event says when later notes mention occasional events. A count, time, date or period always beats the standing label, and in a nurse's shift note the words count as events that day, count not stated.
+- **Follow-ups about one specific test** (eye exam, head ultrasound, hearing, newborn, car seat, heart screen) are one item per due date however they are worded. A new date is a new item. Earlier reviews carry over. "Week of" beats a single day.
+- **Path home** sits after the key facts on a twin page: by mouth, bed, caffeine, last brady, coming up. Each row gives the newest statement and its note time, or "not stated". It never judges readiness.

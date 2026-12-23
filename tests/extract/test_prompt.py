@@ -118,10 +118,10 @@ def _lowered():
     return " ".join(SYSTEM_PROMPT.lower().split())
 
 
-def test_prompt_version_is_v3():
+def test_prompt_version_is_v4():
     from nicu.extract.schema import PROMPT_VERSION
 
-    assert PROMPT_VERSION == "facts-v3"
+    assert PROMPT_VERSION == "facts-v4"
 
 
 @pytest.mark.parametrize("phrase", [

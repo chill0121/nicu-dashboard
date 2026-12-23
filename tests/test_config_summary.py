@@ -22,7 +22,7 @@ def test_values_parsed_and_existing_ai_untouched(tmp_path):
     cfg = load_config(_cfg(tmp_path, 'summary_model = "m"\nsummary_max_usd_per_run = 0.5\n'
                                      "summary_recent_days = 5\nmax_workers = 2\n"))
     assert cfg.summary == SummaryConfig("m", 0.5, 5)
-    assert cfg.ai.max_workers == 2 and cfg.ai.model == "claude-sonnet-5-5"
+    assert cfg.ai.max_workers == 2 and cfg.ai.model == "claude-sonnet-5-6"
 
 
 @pytest.mark.parametrize("line", [

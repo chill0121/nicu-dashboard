@@ -92,7 +92,7 @@ def test_followups_are_one_compact_fold_with_details_inside(db_full):
     html = make_client(conn, cfg).get("/patient/twin_a", headers=PARENT).text
     sec = re.search(r'<section id="followups".*?</section>', html, re.DOTALL).group(0)
     summary = re.search(r"<summary>.*?</summary>", sec, re.DOTALL).group(0)
-    assert "1 to follow up on" in summary and "Review" in summary and 'class="fu-first"' in summary
+    assert "2 to follow up on" in summary and "Review" in summary and 'class="fu-first"' in summary
     body = sec.split("</summary>")[1]
     assert "followup-ask" in body and "Mark reviewed" in body  # one tap deeper
     assert "followup-ask" not in summary and "followup-quote" not in summary
@@ -170,8 +170,9 @@ def test_overview_shows_each_followup_once_per_level(db_full):
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert 'class="followup' not in html  # no list under the tiles
-    assert html.count("to follow up on") == 1  # the banner link, just above the tiles
-    assert re.search(r'href="/patient/twin_a#followups"', html)  # banner link kept
+    assert html.count("to follow up on") == 2  # one banner link per twin, just above the tiles
+    for key in ("twin_a", "twin_b"):
+        assert html.count(f'href="/patient/{key}#followups"') == 1
 
 
 # 5. Refresh -------------------------------------------------------------------------------

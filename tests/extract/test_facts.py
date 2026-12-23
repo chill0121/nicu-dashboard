@@ -68,7 +68,7 @@ def test_rows_from_facts(conn):
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "count": 2,
         "time_text": brady["time_text"], "stimulation": "none",
         "period_text": brady["period_text"], "quote": brady["quote"],
-        "event_date_text": None, "count_stated": 1,
+        "event_date_text": None, "count_stated": 1, "kind": "current",
     }]
     assert dump(conn, "brady_status") == [
         {"patient_key": "twin_a", "doc_id": "d1", "at": AT, "status": "not_mentioned", "quote": None}
@@ -76,7 +76,7 @@ def test_rows_from_facts(conn):
     assert dump(conn, "idfs_scores") == dump(conn, "feeding_orders") == dump(conn, "intakes") == []
     assert dump(conn, "note_events") == [{
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "category": "test_planned",
-        "needs_followup": 1, "quote": p["events"][0]["quote"],
+        "needs_followup": 1, "quote": p["events"][0]["quote"], "due_text": None, "topic": None,
     }]
     assert dump(conn, "resp_support") == [{
         "patient_key": "twin_a", "doc_id": "d1", "at": AT, "mode": "nasal_cannula",
@@ -91,7 +91,7 @@ def test_rows_from_facts(conn):
     assert counts == {
         "feeds": 1, "brady_events": 1, "visits": 1, "note_events": 1, "resp_support": 1,
         "idfs_scores": 0, "feeding_orders": 0, "intakes": 0, "brady_status": 1,
-        "measurements": 2, "invalid_facts": 0, "skipped_no_time": 0, "stale_quote_skipped": 0,
+        "oral_totals": 0, "care_status": 0, "measurements": 2, "invalid_facts": 0, "skipped_no_time": 0, "stale_quote_skipped": 0,
     }
 
 
@@ -292,7 +292,7 @@ def test_normalize_rebuild_keeps_note_rows(conn):
     rebuild_normalized(conn, "twin_a")  # empty raw store: clears notes and api rows only
     assert len(dump(conn, "measurements")) == 2
     for table in FACT_DERIVED:
-        if table not in ("idfs_scores", "feeding_orders", "intakes"):  # none in this payload
+        if table not in ("idfs_scores", "feeding_orders", "intakes", "oral_totals", "care_status"):  # none in this payload
             assert dump(conn, table)
 
 

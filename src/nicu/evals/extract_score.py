@@ -15,7 +15,10 @@ from nicu.extract.schema import NoteFacts
 
 LISTS = ("measurements", "feeds", "intakes", "idfs", "brady_events")
 FIELDS = ("author_role", "measurements", "feeds", "feeding_order", "intakes", "idfs",
-          "brady_status", "brady_events", "respiratory_support", "events")
+          "brady_status", "brady_events", "brady_kind", "respiratory_support", "events",
+          "followup_details", "oral_total", "crib", "caffeine")
+SINGLES = ("feeding_order", "respiratory_support", "oral_total", "crib", "caffeine")
+_EMPTY = {"respiratory_support": "mode", "crib": "type", "caffeine": "status"}  # not_stated = none
 OUTCOMES = ("correct", "wrong", "missed", "extra")
 
 _BLANK = {
@@ -28,6 +31,9 @@ _BLANK = {
     "feeding_order": {"cal_per_oz": None, "milk": "not_stated", "fortifier": "not_stated",
                       "route": "not_stated", "volume_ml_per_feed": None, "duration_min": None,
                       "ml_per_kg_day": None, "interval_hours": None},
+    "oral_total": {"volume_ml": None, "percent": None, "period": "not_stated"},
+    "crib": {},
+    "caffeine": {"date_text": None},
 }
 
 
@@ -37,6 +43,8 @@ class Ev:
     key: str  # phrase that identifies the event in any quote of it
     categories: tuple[str, ...]  # any of these is right
     followup: bool
+    due: str | None = None  # date or timing the answer must hold; "" means none; None: not scored
+    topic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,7 +58,7 @@ class Case:
 
     def quotes(self) -> list[str]:
         out = [i["quote"] for f in LISTS for i in self.expect.get(f, [])]
-        out += [self.expect[f]["quote"] for f in ("feeding_order", "respiratory_support")
+        out += [self.expect[f]["quote"] for f in SINGLES
                 if self.expect.get(f)]
         return out + [e.quote for e in self.expect.get("events", [])]
 
@@ -76,13 +84,15 @@ def answer_key(case: Case) -> NoteFacts:
         brady_status=e.get("brady_status", "not_mentioned"),
         brady_none_quote=e.get("brady_none_quote"),
         respiratory_support=e.get("respiratory_support"),
-        events=[{"category": x.categories[0], "needs_followup": x.followup, "quote": x.quote}
+        events=[{"category": x.categories[0], "needs_followup": x.followup, "quote": x.quote,
+                 "due_text": x.due or None, "topic": x.topic or "other"}
                 for x in e.get("events", [])],
+        **{f: {**_BLANK[f], **e[f]} if e.get(f) else None for f in ("oral_total", "crib", "caffeine")},
     )
 
 
 def _keys(item: dict) -> dict:
-    return {k: v for k, v in item.items() if k != "quote"}
+    return {k: v for k, v in item.items() if k not in ("quote", "kind")}
 
 
 def _diff(want: dict, got: dict) -> dict:
@@ -114,6 +124,41 @@ def _items(name: str, wants: list[dict], gots: list[dict]) -> list[Check]:
     return out + [Check(name, "extra", f"got {_say(g)} from “{g.get('quote', '')}”") for g in left]
 
 
+def _same_event(want: dict, got: dict) -> bool:
+    if want.get("time_text"):
+        return want["time_text"] == got.get("time_text")
+    a, b = normalize_quote(want["quote"]), normalize_quote(got["quote"])
+    return a in b or b in a
+
+
+def _kinds(wants: list[dict], gots: list[dict]) -> list[Check]:
+    out = []
+    for w in (w for w in wants if "kind" in w):
+        got = next((g for g in gots if _same_event(w, g)), gots[0] if len(gots) == 1 else None)
+        if got is None:
+            out.append(Check("brady_kind", "missed", f"no event for “{w['quote']}”"))
+        elif got.get("kind") == w["kind"]:
+            out.append(Check("brady_kind", "correct"))
+        else:
+            out.append(Check("brady_kind", "wrong",
+                             f"expected {w['kind']}, got {got.get('kind')}: “{w['quote']}”"))
+    return out
+
+
+def _details(w: Ev, found: list[dict]) -> list[Check]:
+    if w.due is None and w.topic is None:
+        return []
+    def ok(g):
+        due = (g.get("due_text") or "").lower()
+        return (w.due is None or (w.due.lower() in due if w.due else not due)) and (
+            w.topic is None or g.get("topic") == w.topic)
+    if any(ok(g) for g in found):
+        return [Check("followup_details", "correct")]
+    got = "; ".join(f"{g.get('due_text')}/{g.get('topic')}" for g in found)
+    return [Check("followup_details", "wrong" if found else "missed",
+                  f"expected {w.due}/{w.topic}, got {got or 'nothing'}")]
+
+
 def _events(wants: list[Ev], gots: list[dict]) -> list[Check]:
     out, seen = [], set()
     for w in wants:
@@ -121,6 +166,7 @@ def _events(wants: list[Ev], gots: list[dict]) -> list[Check]:
         seen.update(hits)
         found = [gots[i] for i in hits]
         flags = {g["needs_followup"] for g in found}
+        out += _details(w, found)
         if not found:
             out.append(Check("events", "missed", f"expected “{w.quote}”"))
         elif w.followup not in flags or (not w.followup and True in flags):
@@ -147,9 +193,10 @@ def score_case(case: Case, facts: NoteFacts | None) -> list[Check]:
                          "" if ok else f"expected {want}, got {got.get(name)}"))
     for name in LISTS:
         out += _items(name, e.get(name, []), got.get(name) or [])
-    for name in ("feeding_order", "respiratory_support"):
+    out += _kinds(e.get("brady_events", []), got.get("brady_events") or [])
+    for name in SINGLES:
         one = got.get(name)
-        if name == "respiratory_support" and one and one["mode"] == "not_stated":
+        if one and one.get(_EMPTY.get(name)) == "not_stated":
             one = None
         out += _items(name, [e[name]] if e.get(name) else [], [one] if one else [])
     return out + _events(e.get("events", []), got.get("events") or [])

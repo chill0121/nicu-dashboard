@@ -131,7 +131,8 @@ CREATE TABLE IF NOT EXISTS brady_events (
     period_text TEXT,
     quote TEXT,
     event_date_text TEXT,
-    count_stated INTEGER
+    count_stated INTEGER,
+    kind TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_brady_events_patient_at ON brady_events (patient_key, at);
 CREATE TABLE IF NOT EXISTS brady_status (
@@ -188,7 +189,9 @@ CREATE TABLE IF NOT EXISTS note_events (
     at TEXT,
     category TEXT,
     needs_followup INTEGER NOT NULL DEFAULT 0,
-    quote TEXT
+    quote TEXT,
+    due_text TEXT,
+    topic TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_note_events_patient_at ON note_events (patient_key, at);
 CREATE TABLE IF NOT EXISTS resp_support (
@@ -199,6 +202,26 @@ CREATE TABLE IF NOT EXISTS resp_support (
     quote TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_resp_support_patient_at ON resp_support (patient_key, at);
+CREATE TABLE IF NOT EXISTS oral_totals (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    volume_ml REAL,
+    percent REAL,
+    period TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_oral_totals_patient_at ON oral_totals (patient_key, at);
+CREATE TABLE IF NOT EXISTS care_status (
+    patient_key TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    at TEXT,
+    kind TEXT NOT NULL,
+    value TEXT,
+    date_text TEXT,
+    quote TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_care_status_patient_at ON care_status (patient_key, kind, at);
 CREATE TABLE IF NOT EXISTS followup_review (
     dedupe_key TEXT PRIMARY KEY,
     patient_key TEXT NOT NULL,
@@ -240,7 +263,8 @@ CREATE TABLE IF NOT EXISTS context_cache (
 # (the daily AI summary rows; they hold guarded model output, same sensitivity as note_facts).
 RAW_DERIVED = ("labs", "stay", "notes")
 FACT_DERIVED = ("feeds", "brady_events", "visits", "note_events", "resp_support",
-                "idfs_scores", "feeding_orders", "intakes", "brady_status")
+                "idfs_scores", "feeding_orders", "intakes", "brady_status", "oral_totals",
+                "care_status")
 
 
 def connect(data_dir: Path) -> sqlite3.Connection:
@@ -302,3 +326,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # from facts-v1 databases is left in place, unused (IDFS lives in idfs_scores).
     _add_column(conn, "brady_events", "event_date_text", "TEXT")
     _add_column(conn, "brady_events", "count_stated", "INTEGER")
+    # facts-v4: current/past/standing events, and what a follow-up is about and when.
+    _add_column(conn, "brady_events", "kind", "TEXT")
+    _add_column(conn, "note_events", "due_text", "TEXT")
+    _add_column(conn, "note_events", "topic", "TEXT")

@@ -39,7 +39,7 @@ ga_days = 0
 
 # Note-extraction limits and daily summary settings (defaults shown).
 # [ai]
-# model = "claude-sonnet-5-5"
+# model = "claude-sonnet-5-6"
 # max_notes_per_run = 60
 # max_usd_per_run = 2.0
 # max_workers = 4

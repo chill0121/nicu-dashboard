@@ -135,7 +135,7 @@ def test_config_ai_and_timezone_defaults_and_validation(tmp_path):
     cfg = load_config(EXAMPLE)
     assert cfg.timezone == "America/Los_Angeles"
     assert cfg.ai == AiConfig(
-        model="claude-sonnet-5-5", max_notes_per_run=60, max_usd_per_run=2.0, max_workers=4
+        model="claude-sonnet-5-6", max_notes_per_run=60, max_usd_per_run=2.0, max_workers=4
     )
     f = tmp_path / "c.toml"
     f.write_text('timezone = "Mars/Olympus"\n' + EXAMPLE.read_text())

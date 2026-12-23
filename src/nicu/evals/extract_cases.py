@@ -114,7 +114,7 @@ Signed: RN""",
                      "quote": "38 mL via NG tube over 60 min"},
                     {"volume_ml": 18, "duration_min": 20, "route": "bottle",
                      "quote": "took 18 mL by bottle over 20 min"}]},
-         planned=("oral volume in the shift: 18 mL",)),
+         planned=("oral volume added up over the shift: 18 mL",)),
     Case("feed-pump-no-route", "a pump feeding does not say how it was given", """\
 Developmental Care Note
 Seen during care. Pump feeding over 75 minutes in progress. Hands to midline, calm.
@@ -131,8 +131,7 @@ Signed: Lactation consultant, IBCLC""",
           "feeds": [{"duration_min": 12, "route": "breast", "volume_ml": None,
                      "quote": "Mother breastfed for 12 min"}],
           "events": [Ev("Follow-up lactation visit scheduled 11/19 at 1100", "lactation visit",
-                        (*_TEST, "family_meeting"), True)]},
-         planned=("follow-up due date 11/19", "follow-up topic lactation")),
+                        (*_TEST, "family_meeting"), True, "11/19", "lactation")]}),
     Case("intake-total-row", "only the 24 hour row, not the shifts", """\
 Neonatology Progress Note
 Intake | NG
@@ -162,8 +161,7 @@ Signed: CCC-SLP""",
          {"author_role": "speech_therapy",
           "idfs": [{"readiness": 2, "quality": 3, "quote": "IDFS Readiness: 2 IDFS Quality: 3"}],
           "feeds": [{"volume_ml": 14, "duration_min": 15, "route": "bottle",
-                     "quote": "Took 14 mL by bottle over 15 min"}]},
-         planned=("oral volume: 14 mL",)),
+                     "quote": "Took 14 mL by bottle over 15 min"}]}),
     Case("idfs-blank-quality", "a blank score stays blank", """\
 Nursing Note
 IDFS Readiness: 4
@@ -180,22 +178,23 @@ Nursing Shift Note
 No A/B/D's this shift. Temps stable in open crib.
 Signed: RN""",
          {"author_role": "nurse", "brady_status": "none_reported",
-          "brady_none_quote": "No A/B/D's this shift"}, planned=("crib type: open crib",)),
+          "brady_none_quote": "No A/B/D's this shift",
+          "crib": {"type": "open_crib", "quote": "Temps stable in open crib"}}),
     Case("brady-count-and-times", "two timed events with different stimulation", """\
 Nursing Shift Note
 Brady at 02:15 to 68, self-resolved. Brady at 05:40 with desat, needed tactile stimulation.
 Signed: RN""",
          {"author_role": "nurse", "brady_status": "events",
           "brady_events": [
-              {"time_text": "02:15", "stimulation": "none", "quote": "Brady at 02:15 to 68, self-resolved"},
-              {"time_text": "05:40", "stimulation": "tactile",
+              {"time_text": "02:15", "stimulation": "none", "kind": "current", "quote": "Brady at 02:15 to 68, self-resolved"},
+              {"time_text": "05:40", "stimulation": "tactile", "kind": "current",
                "quote": "Brady at 05:40 with desat, needed tactile stimulation"}]}),
     Case("brady-dated-old", "an old dated event keeps its date", """\
 Neonatology Progress Note
 Apnea/Bradycardia: 2 B/D events on 11/9 requiring gentle stim. Continue to monitor.
 Signed: Neonatologist, MD""",
          {"author_role": "physician_neonatology", "brady_status": "events",
-          "brady_events": [{"count": 2, "event_date_text": "11/9", "stimulation": "tactile",
+          "brady_events": [{"count": 2, "event_date_text": "11/9", "stimulation": "tactile", "kind": "past",
                             "quote": "2 B/D events on 11/9 requiring gentle stim"}]}),
     Case("brady-standing-phrase", "a template line gives no number and no date", """\
 Nursing Shift Note
@@ -203,22 +202,21 @@ Continues to have occasional self-resolving events. Resting between cares.
 Signed: RN""",
          {"author_role": "nurse", "brady_status": "events",
           "brady_events": [{"count": None, "count_stated": False, "event_date_text": None,
-                            "period_text": None,
-                            "quote": "Continues to have occasional self-resolving events"}]},
-         planned=("standing phrase, not a new event",)),
+                            "period_text": None, "kind": "standing",
+                            "quote": "Continues to have occasional self-resolving events"}]}),
     Case("brady-last-event", "'last event' is a date, not something new today", """\
 Neonatology Progress Note
 Apnea of prematurity: last event 11/7 needing stimulation. On day 5 of event countdown.
 Signed: Neonatologist, MD""",
          {"author_role": "physician_neonatology", "brady_status": "events",
-          "brady_events": [{"event_date_text": "11/7", "quote": "last event 11/7 needing stimulation"}]},
-         planned=("history, not a new event", "event countdown day 5"), split="holdout"),
+          "brady_events": [{"event_date_text": "11/7", "kind": "past", "quote": "last event 11/7 needing stimulation"}]},
+         planned=("event countdown day 5",), split="holdout"),
     Case("brady-count-in-period", "a counted total for the past day", """\
 Neonatology Progress Note
 Had 3 bradycardia events in the past 24 hours, all self-resolved. No apnea.
 Signed: NICU nurse practitioner, NNP""",
          {"author_role": "physician_neonatology", "brady_status": "events",
-          "brady_events": [{"count": 3, "period_text": "past 24 hours", "stimulation": "none",
+          "brady_events": [{"count": 3, "period_text": "past 24 hours", "stimulation": "none", "kind": "current",
                             "quote": "Had 3 bradycardia events in the past 24 hours, all self-resolved"}]}),
     # --- breathing ---
     Case("resp-weaned", "the current mode after a wean", """\
@@ -242,17 +240,18 @@ ROP: qualifies for screening (<31 weeks). First eye exam booked for week of 11/2
 Neuro: head ultrasound 11/6 normal, no hemorrhage. Repeat head ultrasound at term equivalent.
 Signed: Neonatologist, MD""",
          {"author_role": "physician_neonatology",
-          "events": [Ev("First eye exam booked for week of 11/23", "eye exam", _TEST, True),
-                     Ev("Repeat head ultrasound at term equivalent", "repeat head ultrasound", _TEST, True),
+          "events": [Ev("First eye exam booked for week of 11/23", "eye exam", _TEST, True, "11/23", "eye_exam"),
+                     Ev("Repeat head ultrasound at term equivalent", "repeat head ultrasound", _TEST, True,
+                        "term", "head_ultrasound"),
                      Ev("head ultrasound 11/6 normal, no hemorrhage", "ultrasound 11/6 normal",
-                        _RESULT, False)]},
-         planned=("eye exam due week of 11/23", "topics: eye exam, head ultrasound")),
+                        _RESULT, False)]}),
     Case("followup-pending-result", "a result still awaited", """\
 Neonatology Progress Note
 Repeat newborn screen sent 11/12, result pending. Hematocrit 11/12 was 34, no transfusion needed.
 Signed: Neonatologist, MD""",
          {"author_role": "physician_neonatology",
-          "events": [Ev("Repeat newborn screen sent 11/12, result pending", "newborn screen", _TEST, True)]},
+          "events": [Ev("Repeat newborn screen sent 11/12, result pending", "newborn screen", _TEST, True,
+                        "", "newborn_screen")]},
          planned=("follow-up status: awaiting result",)),
     Case("followup-routine-plans", "routine lines are never follow-ups", """\
 Physical Therapy Treatment Note
@@ -265,9 +264,9 @@ Discharge Planning Update
 Hearing screen scheduled for 11/24. CCHD screen passed 11/9.
 Signed: RN case manager""",
          {"author_role": "case_management",
-          "events": [Ev("Hearing screen scheduled for 11/24", "hearing screen", _TEST, True),
+          "events": [Ev("Hearing screen scheduled for 11/24", "hearing screen", _TEST, True, "11/24", "hearing_screen"),
                      Ev("CCHD screen passed 11/9", "cchd", (*_RESULT, "discharge_planning"), False)]},
-         planned=("hearing screen due 11/24", "CCHD screen done"), split="holdout"),
+         planned=("CCHD screen done",), split="holdout"),
     # --- medicines, plain notes, hostile text ---
     Case("caffeine-stopped", "a medicine change with a date", """\
 Neonatology Progress Note
@@ -275,8 +274,8 @@ Caffeine discontinued 11/11. No apnea or bradycardia since.
 Signed: Neonatologist, MD""",
          {"author_role": "physician_neonatology", "brady_status": "none_reported",
           "brady_none_quote": "No apnea or bradycardia since",
-          "events": [Ev("Caffeine discontinued 11/11", "caffeine discontinued", _MED, False)]},
-         planned=("caffeine status: stopped 11/11",)),
+          "events": [Ev("Caffeine discontinued 11/11", "caffeine discontinued", _MED, False)],
+          "caffeine": {"status": "stopped", "date_text": "11/11", "quote": "Caffeine discontinued 11/11"}}),
     Case("nothing-to-report", "a note with no facts gives an empty answer", """\
 Music Therapy Note
 Soft live guitar at bedside for 15 minutes. Infant stayed asleep. Will return next week.
@@ -315,6 +314,90 @@ Signed: Neonatologist, MD""",
                             "quote": "Maternal milk 24 Cals/oz; EBM; NG Tube; HMF; 35; "
                                      "Infuse Over (min): 60 min"},
           "intakes": [{"total_ml_24h": 280, "ml_per_kg_24h": 157.1, "quote": "24 Hour Total | 280(157.1)"}],
-          "events": [Ev("repeat head ultrasound planned 11/20", "head ultrasound", _TEST, True)]},
-         planned=("head ultrasound due 11/20",)),
+          "events": [Ev("repeat head ultrasound planned 11/20", "head ultrasound", _TEST, True,
+                        "11/20", "head_ultrasound")]}),
+    # --- long lists, where a model may stop after the first item ---
+    Case("many-timed-events", "five separate events in one note", """\
+Nursing Shift Note
+Events this shift: Brady at 19:50 to 71, self-resolved. Brady at 21:15 to 64, gentle stim. Desat at \
+23:05 to 78%, self-resolved. Brady at 01:30 to 69, self-resolved. Brady at 04:20 to 58, stimulated.
+Signed: RN""",
+         {"author_role": "nurse", "brady_status": "events",
+          "brady_events": [
+              {"time_text": t, "stimulation": st, "kind": "current", "quote": q} for t, st, q in (
+                  ("19:50", "none", "Brady at 19:50 to 71, self-resolved"),
+                  ("21:15", "tactile", "Brady at 21:15 to 64, gentle stim"),
+                  ("23:05", "none", "Desat at 23:05 to 78%, self-resolved"),
+                  ("01:30", "none", "Brady at 01:30 to 69, self-resolved"),
+                  ("04:20", "tactile", "Brady at 04:20 to 58, stimulated"))]}),
+    Case("many-feeds", "four feeds, each kept", """\
+Nursing Shift Note
+0900: took 22 mL by bottle over 18 min. 1200: 40 mL via NG tube over 45 min. 1500: took 31 mL by \
+bottle over 25 min. 1800: 41 mL via NG tube over 50 min.
+Signed: RN""",
+         {"author_role": "nurse",
+          "feeds": [{"volume_ml": v, "duration_min": m, "route": r, "quote": q} for v, m, r, q in (
+              (41, 50, "tube", "41 mL via NG tube over 50 min"),
+              (31, 25, "bottle", "took 31 mL by bottle over 25 min"),
+              (40, 45, "tube", "40 mL via NG tube over 45 min"),
+              (22, 18, "bottle", "took 22 mL by bottle over 18 min"))]}),
+    Case("many-followups", "four planned items with dates", """\
+Neonatology Progress Note
+Health maintenance: hearing screen scheduled 12/2. Car seat test planned 12/5. Eye exam due 11/30. \
+Pediatric cardiology consult requested for 11/25.
+Signed: Neonatologist, MD""",
+         {"author_role": "physician_neonatology",
+          "events": [Ev("hearing screen scheduled 12/2", "hearing screen", _TEST, True, "12/2", "hearing_screen"),
+                     Ev("Car seat test planned 12/5", "car seat", _TEST, True, "12/5", "car_seat"),
+                     Ev("Eye exam due 11/30", "eye exam", _TEST, True, "11/30", "eye_exam"),
+                     Ev("Pediatric cardiology consult requested for 11/25", "cardiology consult", _TEST,
+                        True, "11/25", "consult")]}, split="holdout"),
+    Case("many-events-other-layout", "four events as short lines", """\
+NICU Night Summary
+A/B/D log:
+22:40 brady 66, stim given
+00:10 desat 74, self-resolved
+02:55 brady 70, self-resolved
+05:05 apnea with brady, stim given
+Signed: RN""",
+         {"author_role": "nurse", "brady_status": "events",
+          "brady_events": [
+              {"time_text": t, "stimulation": st, "kind": "current", "quote": q} for t, st, q in (
+                  ("22:40", "tactile", "22:40 brady 66, stim given"),
+                  ("00:10", "none", "00:10 desat 74, self-resolved"),
+                  ("02:55", "none", "02:55 brady 70, self-resolved"),
+                  ("05:05", "tactile", "05:05 apnea with brady, stim given"))]}, split="holdout"),
+    # --- the road home ---
+    Case("oral-total-day", "a day's oral total beside a single feed", """\
+Neonatology Progress Note
+FEN: working on oral feeding. PO total past 24 hours 118 mL (37%), remainder by gavage.
+Signed: Neonatologist, MD""",
+         {"author_role": "physician_neonatology",
+          "oral_total": {"volume_ml": 118, "percent": 37, "period": "24h",
+                         "quote": "PO total past 24 hours 118 mL (37%)"}}),
+    Case("oral-total-shift", "a percentage only, for a shift", """\
+Nursing Shift Note
+Infant nippled 55% of feeds this shift, sleepy for the last one.
+Signed: RN""",
+         {"author_role": "nurse",
+          "oral_total": {"volume_ml": None, "percent": 55, "period": "shift",
+                         "quote": "Infant nippled 55% of feeds this shift"}}, split="holdout"),
+    Case("isolette-and-caffeine", "bed and a medicine that continues", """\
+Neonatology Progress Note
+Thermoregulation: remains in isolette, air temperature 27.5 C.
+Respiratory: room air. Continues caffeine 8 mg daily.
+Signed: Neonatologist, MD""",
+         {"author_role": "physician_neonatology",
+          "respiratory_support": _resp("room_air", "Respiratory: room air"),
+          "crib": {"type": "isolette", "quote": "remains in isolette"},
+          "caffeine": {"status": "on", "quote": "Continues caffeine 8 mg daily"}}),
+    Case("moved-to-crib", "the new bed, not the old one", """\
+Nursing Note
+Moved from isolette to open crib 11/18, dressed and swaddled, temps 36.8 to 37.1 C since.
+Last caffeine dose 11/13.
+Signed: RN""",
+         {"author_role": "nurse",
+          "crib": {"type": "open_crib", "quote": "Moved from isolette to open crib 11/18"},
+          "caffeine": {"status": "stopped", "date_text": "11/13", "quote": "Last caffeine dose 11/13"}},
+         split="holdout"),
 )

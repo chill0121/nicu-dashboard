@@ -127,6 +127,7 @@ BRADY_STATUSES = get_args(BradyStatus)
 FOLLOWUP_SOURCES = ("lab", "note", "computed")
 DAY_FLAG_TOKENS = {brady.FLAG_COUNT: "count", brady.FLAG_SOME: "some",
                    brady.FLAG_NONE: "none", brady.FLAG_NONE_PARTIAL: "none_partial",
+                   brady.FLAG_STANDING: "standing",
                    brady.FLAG_NOT_STATED: "ns"}  # fmt: skip
 # Roles that normally chart bradycardia: the days_without_brady_rows diagnostic only. The
 # tracker no longer reads roles (task 14b: a zero needs brady_status none_reported).

@@ -207,6 +207,7 @@ def test_detail_order_header_followups_keyfacts_summary_then_strip_order(db_full
         "header",
         "followups",
         "keyfacts",
+        "pathhome",
         "summary",
         "growth",
         "brady",

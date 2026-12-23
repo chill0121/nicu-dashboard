@@ -39,7 +39,9 @@ head_cm in centimetres. A weight such as "Current weight: 2.52 kg (5 lb 8.9 oz)"
 (5 lb 8.9 oz)" is reported from its metric number (2520 g). If a weight is given only in lb or \
 oz, omit it. "Weight change: 0.06 kg", "Gained 30 gm", "up 40 g" or a weight loss are changes, \
 and a weight is never a birth weight, dosing weight or previous weight.
-- feeds: at most 10 feeds actually given (observed), most recent first. volume_ml is the volume \
+- feeds: at most 10 feeds actually given or in progress (observed), most recent first; list every \
+one the note states, also when it gives only a volume or only a duration ("Pump feeding over 90 \
+minutes" is a feed with duration_min 90). volume_ml is the volume \
 taken in that feed in mL, duration_min is minutes for that feed, milk as stated. route is \
 not_stated unless the quote names the route: tube for gavage, NG, OG or tube; bottle; breast; \
 mixed when two are named. "Pump feeding" alone is not_stated. Never put an order in feeds.
@@ -76,7 +78,12 @@ as written ("12/13", "12-13", "Dec 13"), else "". period_text is only a time spa
 ("past 24 hours", "overnight", "today", "this shift", "last night"), else "": never context \
 such as "with feeds" or "last recorded event". time_text, event_date_text and period_text are \
 copied exactly from the quote (never reworded: "12/13" stays "12/13"); a row whose quote has a \
-date or a span longer than a day must carry it in event_date_text or period_text. stimulation is whether stimulation was needed. \
+date or a span longer than a day must carry it in event_date_text or period_text. stimulation is tactile for any touch ("gentle stim", "stim", "stimulated", "tactile"), none \
+when self-resolved, other for oxygen, bagging or another intervention, else not_stated. kind is \
+past when the event has a calendar date or is recalled from before ("last event ...", "none since \
+..."); standing for a general ongoing remark with no number, time or date ("continues to have \
+occasional events"); current for events reported for this shift, today or the past 24 hours. List \
+each separately timed event as its own item. \
 When the note states there were no events, return no brady_events item for it: never a count \
 of 0 (use brady_status none_reported instead).
 - respiratory_support: the current respiratory support; when the note does not state it, mode not_stated and an empty quote.
@@ -85,7 +92,20 @@ infections, transfusions, family meetings, discharge planning). needs_followup i
 (a) a specific future-dated or scheduled action (a screening, appointment, repeat test or \
 consult, for example "repeat head ultrasound at term" or "eye exam booked for 12/20") or (b) a \
 result that is explicitly pending or awaited. It is never for completed results, routine plans \
-to monitor, therapy visit frequency, medication lists, problem-list lines or family logistics.
+to monitor, therapy visit frequency, medication lists, problem-list lines or family logistics. \
+due_text is the date or timing of that future action exactly as written in the quote ("12/20", \
+"week of 12/20", "at term"), else "". topic is what the event is about: heart_screen for CCHD, \
+blood_test for labs other than the newborn screen, meeting for care conferences, other when none \
+fits. List each planned test or appointment as its own item, even when one sentence names several.
+- oral_total: the amount taken by mouth over a shift or day, stated as a total ("PO 86 mL (31%)", \
+"took 40% of feeds by mouth"): volume_ml in mL and percent of feeds as stated, never computed. \
+period is 24h for a day or past 24 hours, shift for a shift, else not_stated. A single feed is not \
+a total. When no total is stated, return an empty quote, -1 numbers and not_stated.
+- crib: the bed the infant is in now: open_crib (also bassinet), isolette (also incubator) or \
+radiant_warmer; when not stated, not_stated and an empty quote.
+- caffeine: on when the infant is receiving caffeine now, stopped when it was discontinued; \
+date_text is the stop or start date as written in the quote, else "". When caffeine is not \
+mentioned, not_stated and an empty quote.
 """
 
 

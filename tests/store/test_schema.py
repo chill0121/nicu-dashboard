@@ -74,7 +74,8 @@ def test_connect_adds_tables_to_a_plan1_database(tmp_path):
 def test_derived_groups_are_disjoint_and_exclude_persistent_tables():
     assert db.RAW_DERIVED == ("labs", "stay", "notes")
     assert db.FACT_DERIVED == ("feeds", "brady_events", "visits", "note_events", "resp_support",
-                               "idfs_scores", "feeding_orders", "intakes", "brady_status")
+                               "idfs_scores", "feeding_orders", "intakes", "brady_status",
+                               "oral_totals", "care_status")
     assert not set(RAW_DERIVED) & set(FACT_DERIVED)
     assert not (set(RAW_DERIVED) | set(FACT_DERIVED)) & set(PERSISTENT)
     assert "measurements" not in RAW_DERIVED + FACT_DERIVED

@@ -15,6 +15,14 @@ when its count is NULL with count_stated false ("some, count not stated"). Other
   row whose event_date_text is present but gives no usable date (unparseable, or more
   than 60 days old) is UNDATABLE: it is ignored entirely (no count, no blocking, no
   effect on the last event) and only counted in `undatable_rows`.
+- Kind (facts-v4; NULL on older rows means current). A STANDING row ("continues to have
+  occasional events") with no count, time, date or period is no event: it is skipped and
+  never moves the last event, but it is not hidden either: it softens a 0 of its note's day
+  to "none_partial", a day with nothing else reads "standing", and standing_since_last says
+  a later day than the last event's holds one. In a NURSE note the same words report that
+  shift (parents, 2026-12-22), so the row is an ordinary event with no stated count. A
+  PAST row with no date, time or period is UNDATABLE. A count, time, date or period always
+  wins over the standing label, so a mislabelled event still counts.
 - Copy-forward (physician notes): an undated row from a PHYSICIAN_ROLES note whose
   normalized quote (quotenorm) equals that of an undated row from a physician note on an
   earlier local day belongs to the first day the quote was seen (as if dated that day;
@@ -89,16 +97,20 @@ NONE_REPORTED = "none_reported"
 # Copy-forward suppression (fix round I6) applies to rows from these roles only.
 PHYSICIAN_ROLES = frozenset({"physician_neonatology", "physician_other"})
 
+SHIFT_ROLE = "nurse"  # nurse notes describe one shift: "occasional events" happened in it
+
 # Day flags (day_flags_7d values).
 FLAG_COUNT = "count"
 FLAG_SOME = "some_count_not_stated"
 FLAG_NONE = "none_reported"
 FLAG_NONE_PARTIAL = "none_partial"  # none reported for one shift / part of the day only
 FLAG_NOT_STATED = "not_stated"
-DAY_FLAGS = (FLAG_COUNT, FLAG_SOME, FLAG_NONE, FLAG_NONE_PARTIAL, FLAG_NOT_STATED)
+FLAG_STANDING = "standing"  # only a general "occasional events" remark that day
+DAY_FLAGS = (FLAG_COUNT, FLAG_SOME, FLAG_NONE, FLAG_NONE_PARTIAL, FLAG_STANDING, FLAG_NOT_STATED)
 TEXT_SOME = "events noted, count not stated"
 TEXT_NONE = "none reported"
 TEXT_NONE_PARTIAL = "none reported for part of the day"
+TEXT_STANDING = "occasional events mentioned"
 TEXT_NOT_STATED = "not stated"
 
 # period_text vocabulary for "clearly at most 24 hours" (all other periods are excluded).
@@ -153,6 +165,7 @@ class BradyTracker:
     last_24h_text: str = TEXT_NOT_STATED
     last_event_date: date | None = None
     source: str = SOURCE_NOTE
+    standing_since_last: bool = False  # a day after last_event_date mentions occasional events
     undatable_rows: int = 0  # event rows whose event_date_text gave no usable date
 
 
@@ -308,6 +321,7 @@ class _Note:
     day: date
     role: str | None = None
     none_reported: bool = False  # a none statement for the whole day
+    standing: bool = False  # holds a standing phrase ("occasional events"): no plain 0 that day
     none_scopes: tuple[bool, bool] | None = None  # partial none: (day shift, night shift)
 
 
@@ -375,10 +389,11 @@ def _load_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime) -> tu
 
 
 def _scan_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime):
-    """(event rows, skipped): skipped holds (note, row values, "undatable" | "no_count")."""
+    """(event rows, skipped): skipped holds (note, row values,
+    "undatable" | "no_count" | "standing")."""
     rows, skipped = [], []
-    for doc_id, count, stated, time_text, date_text, period_text, quote in conn.execute(
-        "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote"
+    for doc_id, count, stated, time_text, date_text, period_text, quote, kind in conn.execute(
+        "SELECT doc_id, count, count_stated, time_text, event_date_text, period_text, quote, kind"
         " FROM brady_events WHERE patient_key=?",
         (key,),
     ):
@@ -393,6 +408,14 @@ def _scan_rows(conn, key, notes: dict[str, _Note], tz: str, now: datetime):
         elif count < 1:
             skipped.append((note, vals, "no_count"))
             continue
+        if time_text is None and date_text is None and period_text is None:
+            if kind == "standing" and count is None and note.role != SHIFT_ROLE:
+                note.standing = True
+                skipped.append((note, vals, "standing"))
+                continue
+            if kind == "past":
+                skipped.append((note, vals, "undatable"))
+                continue
         dated = date_text is not None
         day = parse_event_date(date_text, note.day) if dated else note.day
         if day is None:
@@ -444,19 +467,20 @@ def _flag(rows: list[_Row], notes: list[_Note]) -> tuple[str, int | None]:
     if some:
         return FLAG_SOME, None
     if not blocked and any(n.none_reported for n in notes):
-        return FLAG_NONE, 0
+        return (FLAG_NONE_PARTIAL, None) if any(n.standing for n in notes) else (FLAG_NONE, 0)
     partials = [n.none_scopes for n in notes if n.none_scopes is not None]
     if not blocked and partials:
         both = any(d for d, _ in partials) and any(nt for _, nt in partials)
+        both = both and not any(n.standing for n in notes)
         return (FLAG_NONE, 0) if both else (FLAG_NONE_PARTIAL, None)
-    return FLAG_NOT_STATED, None
+    return (FLAG_STANDING if any(n.standing for n in notes) else FLAG_NOT_STATED), None
 
 
 def _text(flag: str, count: int | None) -> str:
     if flag == FLAG_COUNT:
         return f"{count} event" + ("" if count == 1 else "s")
     return {FLAG_SOME: TEXT_SOME, FLAG_NONE: TEXT_NONE,
-            FLAG_NONE_PARTIAL: TEXT_NONE_PARTIAL}.get(flag, TEXT_NOT_STATED)
+            FLAG_NONE_PARTIAL: TEXT_NONE_PARTIAL, FLAG_STANDING: TEXT_STANDING}.get(flag, TEXT_NOT_STATED)
 
 
 def _last_event_at(rows: list[_Row], zone: ZoneInfo) -> datetime | None:
@@ -564,6 +588,8 @@ def tracker(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Brady
         today_text=_text(t_flag, t_count),
         last_24h_text=_text(w_flag, w_count),
         last_event_date=last_day,
+        standing_since_last=any(n.standing and (last_day is None or n.day > last_day)
+                                for n in notes.values()),
         undatable_rows=undatable,
     )
 
@@ -580,7 +606,7 @@ class TracedRow:
     period_text: str | None
     time_text: str | None
     quote: str
-    treatment: str  # counted | copy-forward | undatable | attributed | no_count
+    treatment: str  # counted | copy-forward | undatable | attributed | no_count | standing
     day: date | None  # the local date the row belongs to (None: undatable / no count)
     excluded: bool  # period longer than 24 h: counts for nothing
 
