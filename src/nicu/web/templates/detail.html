@@ -43,10 +43,7 @@
   <dl class="stats">
     {{ m.weight_stat(vm.card) }}
     {{ m.brady_stat(vm.card) }}
-    {% call m.stat("Feeding", "subj-feeds") %}
-      <span class="stat-value{% if vm.card.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ vm.card.feed_tile_value }}</span>
-      {% if vm.card.feed_tile_sub %}<span class="stat-sub">{{ vm.card.feed_tile_sub }}</span>{% endif %}
-    {% endcall %}
+    {{ m.feeding_stat(vm.card) }}
   </dl>
 </section>
 {% endif %}

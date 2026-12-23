@@ -20,13 +20,13 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- The weight, brady and follow-up stats shared by the overview tile and the detail key facts. -#}
+{#- Stats shared by the overview tile and the detail key facts (breathing: tile only). -#}
 {% macro weight_stat(c) %}
 {% call stat("Weight", "subj-growth") %}
   {% if c.weight_text == "not stated" %}<span class="stat-value is-empty">not stated</span>
   {% else %}<span class="stat-value">{{ c.weight_text }}</span>
-  {% if c.weight_lboz %}<span class="stat-sub">{{ lboz(c.weight_lboz, c.weight_lboz_words) }}</span>{% endif %}
-  {% if c.weight_delta_text %}<span class="stat-sub">{{ delta(c) }}</span>{% endif %}
+  {% if c.weight_lboz %}<span class="stat-sub is-inline">{{ lboz(c.weight_lboz, c.weight_lboz_words) }}</span>{% endif %}
+  {% if c.weight_delta_text %}<span class="stat-sub is-inline">{{ delta(c) }}</span>{% endif %}
   {% if c.weight_when_text %}<span class="stat-sub">{{ c.weight_when_text }}</span>{% endif %}
   {% endif %}
 {% endcall %}
@@ -40,9 +40,18 @@
 {% endcall %}
 {% endmacro %}
 
-{% macro followup_stat(n) %}
-<div class="stat subj-followups{% if n %} is-alert{% endif %}"><dt>Follow-ups</dt>
-  <dd><span class="stat-value">{% if n %}<span aria-hidden="true">&#9888;</span> {% endif %}{{ n }}</span><span class="stat-sub">{{ "to follow up on" if n else "nothing flagged" }}</span></dd></div>
+{% macro feeding_stat(c) %}
+{% call stat("Feeding", "subj-feeds") %}
+  <span class="stat-value{% if c.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ c.feed_tile_value }}</span>
+  {% if c.feed_tile_sub %}<span class="stat-sub">{{ c.feed_tile_sub }}</span>{% endif %}
+{% endcall %}
+{% endmacro %}
+
+{% macro breathing_stat(c) %}
+{% call stat("Breathing", "subj-resp") %}
+  <span class="stat-value is-text{% if c.resp_text == "not stated" %} is-empty{% endif %}">{{ c.resp_text }}</span>
+  {% if c.resp_when_text %}<span class="stat-sub">{{ c.resp_when_text }}</span>{% endif %}
+{% endcall %}
 {% endmacro %}
 
 {#- IDFS: the latest score spelled out, then the last scores (latest last) as numbered dots. -#}

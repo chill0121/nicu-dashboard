@@ -23,6 +23,12 @@
   {% endif %}
 </section>
 
+<section class="tiles" aria-label="Twins at a glance">
+{% for card in vm.cards %}
+  {% include "_tile.html" %}
+{% endfor %}
+</section>
+
 {% if vm.pair|selectattr("points")|list %}
 <section class="section pair" aria-labelledby="h-pair">
   <h2 id="h-pair">Weight, both twins</h2>
@@ -43,12 +49,6 @@
   </figure>
 </section>
 {% endif %}
-
-<section class="tiles" aria-label="Twins at a glance">
-{% for card in vm.cards %}
-  {% include "_tile.html" %}
-{% endfor %}
-</section>
 
 <div class="cards">
 {% for card in vm.cards %}

@@ -490,3 +490,4 @@ Where this section differs from the sections above, **this section wins**.
 - **"New" results** are those first seen in the last 24 hours (replaces "since the previous sync", §6.7).
 - **Partial syncs** show the update time and name only the twin that was missed.
 - **Dated follow-ups** stay listed through their date, even when reviewed (amends §6.5). Open items come first.
+- **Overview order:** follow-up banner, both twins' tiles, weight chart, details. A tile is two by two: weight, feeding, breathing, bradycardia. The follow-up count is only in the banner, which names the twin.

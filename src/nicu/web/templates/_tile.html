@@ -10,8 +10,9 @@
   {% else %}
   <dl class="stats">
     {{ m.weight_stat(card) }}
+    {{ m.feeding_stat(card) }}
+    {{ m.breathing_stat(card) }}
     {{ m.brady_stat(card) }}
-    {{ m.followup_stat(card.followups|length) }}
   </dl>
   {% endif %}
 </article>

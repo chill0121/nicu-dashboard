@@ -170,7 +170,7 @@ def test_overview_shows_each_followup_once_per_level(db_full):
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert 'class="followup' not in html  # no list under the tiles
-    assert html.count("to follow up on") == 2  # banner link and the tile count, no third
+    assert html.count("to follow up on") == 1  # the banner link, just above the tiles
     assert re.search(r'href="/patient/twin_a#followups"', html)  # banner link kept
 
 

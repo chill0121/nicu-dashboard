@@ -138,6 +138,7 @@ class TwinCardVM:
     brady_24h_text: str = ""
     feed_tile_value: str = ""  # intake in the last 24 h, else the last feed, else "not stated"
     feed_tile_sub: str = ""
+    resp_when_text: str = ""  # "note yesterday · Mon 10:30 AM": the note resp_text is from
     # Design round 3, additive: one plain brady wording for tiles and card.
     brady_value: str = ""  # "2 events", "None reported", "Not in notes today", ...
     brady_sub: str = ""  # "last 24 h: ..." or ""
@@ -721,13 +722,14 @@ def _latest_row(conn, sql: str, key: str, now: datetime, col: str = "at"):
     return best[1] if best else None
 
 
-def _resp_text(conn, key: str, now: datetime) -> str:
+def _resp(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
+    """(support, which note it is from) from the newest note that states a mode."""
     r = _latest_row(
         conn, "SELECT doc_id, at, mode FROM resp_support WHERE patient_key=? AND mode IS NOT NULL",
         key, now)  # fmt: skip
     if r is None or r["mode"] in ("", "not_stated"):
-        return NOT_STATED
-    return str(r["mode"]).replace("_", " ")
+        return NOT_STATED, ""
+    return str(r["mode"]).replace("_", " "), f"note {fmt_when(_parse(r['at']), now, tz)}"
 
 
 def _visits(conn, key: str, tz: str, now: datetime) -> list[tuple[str, str]]:
@@ -815,7 +817,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     b_value, b_sub, b_partial = brady_display(bt, brady_has_data)
     delta_text, delta_words, delta_dir = _weight_delta(g)
     feed_value, feed_sub = _feed_tile(conn, p.key, now, tz)
-    resp_text = _resp_text(conn, p.key, now)
+    resp_text, resp_when = _resp(conn, p.key, now, tz)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
     visits = _visits(conn, p.key, tz, now)
     new_results = _new_results_text(conn, p.key, tz, now)
@@ -870,6 +872,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         brady_text=brady_text,
         brady_strip=strip,
         resp_text=resp_text,
+        resp_when_text=resp_when,
         visits=visits,
         new_results_text=new_results,
         notable_text=notable_text,
