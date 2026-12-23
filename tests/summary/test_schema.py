@@ -18,7 +18,7 @@ GOOD = {
 def test_schema_has_no_anyof_or_null_and_requires_everything():
     dumped = json.dumps(OUTPUT_SCHEMA)
     assert "anyOf" not in dumped and "null" not in dumped
-    assert set(OUTPUT_SCHEMA["required"]) == {"progress", "concerns", "goals", "questions_for_team"}
+    assert set(OUTPUT_SCHEMA["required"]) == {"whats_new", "progress", "concerns", "goals", "questions_for_team"}
 
 
 def test_parse_valid():

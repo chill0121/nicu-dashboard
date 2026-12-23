@@ -33,7 +33,7 @@
   {% macro one_section(title, items) %}
   <div class="summary-section">
     <h3>{{ title }}</h3>
-    {{ section_items(items) }}
+    {% if items %}{{ section_items(items) }}{% else %}<p class="muted">Nothing new stated in the notes.</p>{% endif %}
   </div>
   {% endmacro %}
   {% if sm.sections %}

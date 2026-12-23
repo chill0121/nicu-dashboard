@@ -509,3 +509,14 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Standing remarks** ("occasional events", no count or time) are not counted as events and do not move the last event, but they are never hidden: the day reads "occasional events mentioned", a "none reported" becomes partial, and the last event says when later notes mention occasional events. A count, time, date or period always beats the standing label, and in a nurse's shift note the words count as events that day, count not stated.
 - **Follow-ups about one specific test** (eye exam, head ultrasound, hearing, newborn, car seat, heart screen) are one item per due date however they are worded. A new date is a new item. Earlier reviews carry over. "Week of" beats a single day.
 - **Path home** sits after the key facts on a twin page: by mouth, bed, caffeine, last brady, coming up. Each row gives the newest statement and its note time, or "not stated". It never judges readiness.
+
+## 15. Daily summary v3 (2026-12-22, amends §11.2)
+
+- **Model:** Sonnet 5.6 at low effort. On the test set, medium effort and Opus 5.6 were no better.
+- **Page order:** follow-ups, key facts, stay summary, Path home (amends §14): the summary is what is new each day.
+- **What changed** leads the summary; the rest is folded under "Show full summary". It counts from the newest note covered by the last summary of an earlier day (one day back without one). When nothing changed, it says so.
+- **Every source is marked** new, current or earlier. The heading names the previous summary. The guard drops a "what changed" item without a new source, and a concern, goal or question that rests only on earlier sources, so an old discharge estimate is never shown as the plan.
+- **Reasons** for a change are given only when a source states them.
+- **The timeline** also holds the daily amount by mouth and bed and caffeine changes.
+- **Drop counts** and the start of "what changed" are stored with each summary.
+- `nicu eval-summary` scores the prompt on invented stays (`src/nicu/evals/summary_cases.py`); without `--yes` it only prints the estimate. Run it before and after a prompt or model change.

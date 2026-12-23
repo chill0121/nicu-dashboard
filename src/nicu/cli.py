@@ -12,7 +12,14 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from nicu.ai.client import error_kind
-from nicu.config import DEFAULT_DATA_DIR, AiConfig, Config, ConfigError, load_config
+from nicu.config import (
+    DEFAULT_DATA_DIR,
+    AiConfig,
+    Config,
+    ConfigError,
+    SummaryConfig,
+    load_config,
+)
 from nicu.extract.reguard import reguard
 from nicu.extract.runner import STATUSES, ExtractionStats
 from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
@@ -82,6 +89,13 @@ def _parser() -> argparse.ArgumentParser:
     ev.add_argument("--max-usd", type=float, default=1.0)
     ev.add_argument("--rescore", type=Path, default=None, help="score a saved answers file, free")
     ev.add_argument("--show-holdout", action="store_true")
+    es = sub.add_parser("eval-summary", help="score the daily summary on invented stays")
+    es.add_argument("--yes", action="store_true", help="make the paid calls (default: estimate)")
+    es.add_argument("--model", default=SummaryConfig().model)
+    es.add_argument("--effort", default="low", choices=("low", "medium", "high"))
+    es.add_argument("--runs", type=int, default=1, choices=range(1, 6), metavar="1-5")
+    es.add_argument("--max-usd", type=float, default=0.5)
+    es.add_argument("--rescore", type=Path, default=None, help="score a saved answers file, free")
     report = sub.add_parser("notes-report", help="counts-only report of stored note extractions")
     report.add_argument("--model", default=notes.MODEL)
     report.add_argument("--patient", default=None)
@@ -921,6 +935,35 @@ def _cmd_context_key(args) -> int:
     return 0
 
 
+def _cmd_eval_summary(args) -> int:
+    """Invented stays only, so answers may be saved. Loads no config and opens no real data."""
+    from nicu.evals import summary_run
+    from nicu.evals.summary_cases import CASES
+
+    path = args.rescore
+    if path is None:
+        estimate = summary_run.estimate(CASES, args.model, args.runs)
+        print(f"calls: {len(CASES) * args.runs} ({len(CASES)} invented stays)")
+        print(f"model: {args.model}, effort {args.effort}")
+        print(f"estimated cost: ${estimate:.2f}, never more than ${args.max_usd:.2f}")
+        if not args.yes:
+            print("Re-run with --yes to send them.")
+            return 0
+        if estimate > args.max_usd:
+            print("The estimate is above the cap, so the score could be partial. Raise --max-usd.")
+            return 2
+        try:
+            client = notes.make_anthropic_client(notes.resolve_api_key())
+        except Exception as exc:  # noqa: BLE001 - class name only
+            print(f"No usable API key ({_class_name(exc)}).")
+            return 2
+        path = summary_run.run(client, args.model, args.effort, CASES, runs=args.runs,
+                               max_usd=args.max_usd, out_dir=Path("out/summary-eval"))
+        print(f"answers: {path}")
+    print(summary_run.format_report(json.loads(path.read_text()), CASES))
+    return 0
+
+
 def _cmd_eval_extract(args) -> int:
     """Invented notes only, so answers may be printed. Loads no config and opens no real data."""
     from nicu.evals import extract_run
@@ -963,6 +1006,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_context_key(args)
     if args.command == "synthetic":
         return _cmd_synthetic(args)
+    if args.command == "eval-summary":
+        return _cmd_eval_summary(args)
     if args.command == "eval-extract":
         return _cmd_eval_extract(args)
     try:

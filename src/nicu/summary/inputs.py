@@ -6,6 +6,13 @@
 3. the first physician note and the latest dietitian note, when they are not already in 2
    (the field is None when the note is already in recent_notes, so no note appears twice).
 
+Every source is new, current or earlier (SummaryInputs.new_refs and current_refs):
+- new: a note written, or a value charted or first written, after `since` (the end of the last
+  earlier day's summary; one day ago without one). Day-long items (brady) from that day on.
+- current: the recent notes, the latest dietitian note, and timeline items that fall in or are
+  still repeated in the recent days, or are the newest of their kind.
+- earlier: everything else, such as the first physician note.
+
 Only this patient's notes are read. A note is cut at MAX_NOTE_CHARS with a visible marker.
 est_tokens is ceil(characters / 4) over the timeline lines and the included note texts.
 """
@@ -47,6 +54,14 @@ class SummaryInputs:
     latest_dietitian_note: NoteInput | None
     through_note_at: str | None  # newest note time (UTC ISO), None without notes
     est_tokens: int
+    since: str | None = None  # UTC ISO: "new" starts after this
+    new_refs: frozenset[str] | None = None  # None: not worked out, so not checked
+    current_refs: frozenset[str] | None = None
+
+    def status(self, ref: str) -> str:
+        if ref in (self.new_refs or ()):
+            return "new"
+        return "current" if self.current_refs is None or ref in self.current_refs else "earlier"
 
     def notes(self) -> list[NoteInput]:
         """Every included note once: recent, then the first physician and latest dietitian."""
@@ -90,7 +105,8 @@ def _truncate(text: str) -> str:
 
 
 def build_inputs(
-    conn: sqlite3.Connection, key: str, tz: str, now: datetime, recent_days: int
+    conn: sqlite3.Connection, key: str, tz: str, now: datetime, recent_days: int,
+    since: datetime | None = None,
 ) -> SummaryInputs:
     now = now.astimezone(UTC) if now.tzinfo else now.replace(tzinfo=UTC)
     zone = ZoneInfo(tz)
@@ -141,5 +157,18 @@ def build_inputs(
         through_note_at=rows[-1][0].isoformat() if rows else None,
         est_tokens=0,
     )
+    since = since.astimezone(UTC) if since else now - timedelta(days=1)
+    day0, recent0 = since.astimezone(zone).date(), start.astimezone(zone).date()
+
+    def is_new(i: TimelineItem) -> bool:
+        at = _instant(i.at)
+        return at > since if at else i.day >= day0
+
+    new = {i.ref for i in timeline if is_new(i)} | {f"note:{x[1]}" for x in window if x[0] > since}
+    current = new | {i.ref for i in timeline if i.latest or (i.last_day or i.day) >= recent0}
+    current |= {f"note:{x[1]}" for x in window}
+    if inputs.latest_dietitian_note:
+        current.add(inputs.latest_dietitian_note.ref)
     chars = sum(len(i.text) for i in timeline) + sum(len(n.text) for n in inputs.notes())
-    return SummaryInputs(**{**inputs.__dict__, "est_tokens": ceil(chars / 4)})
+    return SummaryInputs(**{**inputs.__dict__, "est_tokens": ceil(chars / 4), "since": since.isoformat(),
+                            "new_refs": frozenset(new), "current_refs": frozenset(current)})

@@ -22,6 +22,8 @@ class SummaryRow:
     usd: float | None
     created_at: str
     attempts: int | None = 1
+    since_at: str | None = None  # "what changed" counts from here (UTC ISO)
+    drops_json: str | None = None  # guard drop counts by reason, non-zero ones only
 
     def __repr__(self) -> str:  # summary_json is model output about a patient: never shown
         return (f"SummaryRow(patient_key={self.patient_key!r}, local_date={self.local_date!r}, "
@@ -57,7 +59,7 @@ class StoredSummary:
 
 
 _COLS = ("patient_key, local_date, model, prompt_version, status, summary_json, "
-         "through_note_at, input_tokens, output_tokens, usd, created_at, attempts")
+         "through_note_at, input_tokens, output_tokens, usd, created_at, attempts, since_at, drops_json")
 
 
 def save(conn: sqlite3.Connection, row: SummaryRow) -> None:
@@ -66,10 +68,10 @@ def save(conn: sqlite3.Connection, row: SummaryRow) -> None:
         raise ValueError("unknown summary status")
     with conn:
         conn.execute(
-            f"INSERT OR REPLACE INTO summaries ({_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            f"INSERT OR REPLACE INTO summaries ({_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (row.patient_key, row.local_date, row.model, row.prompt_version, row.status,
              row.summary_json, row.through_note_at, row.input_tokens, row.output_tokens,
-             row.usd, row.created_at, row.attempts),
+             row.usd, row.created_at, row.attempts, row.since_at, row.drops_json),
         )
 
 
@@ -96,6 +98,17 @@ def latest(conn: sqlite3.Connection, key: str) -> StoredSummary | None:
         if got is not None:
             return got
     return None
+
+
+def previous(conn: sqlite3.Connection, key: str, local_date: str) -> tuple[str, str] | None:
+    """(local_date, through_note_at) of the newest ok summary of an earlier day. "New" starts at
+    that time."""
+    r = conn.execute(
+        "SELECT local_date, through_note_at FROM summaries WHERE patient_key=? AND status='ok' "
+        "AND local_date<? AND through_note_at IS NOT NULL ORDER BY local_date DESC LIMIT 1",
+        (key, local_date),
+    ).fetchone()
+    return (r["local_date"], r["through_note_at"]) if r else None
 
 
 def today_row(conn: sqlite3.Connection, key: str, local_date: str) -> StoredSummary | None:

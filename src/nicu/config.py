@@ -53,7 +53,7 @@ class AiConfig:
 class SummaryConfig:
     """Daily AI summary settings, read from the [ai] table (summary_* keys)."""
 
-    model: str = "claude-sonnet-5-5"
+    model: str = "claude-sonnet-5-6"
     max_usd_per_run: float = 1.0
     recent_days: int = 3
 

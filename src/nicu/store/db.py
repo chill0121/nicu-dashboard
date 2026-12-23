@@ -241,6 +241,8 @@ CREATE TABLE IF NOT EXISTS summaries (
     usd REAL,
     created_at TEXT NOT NULL,
     attempts INTEGER,
+    since_at TEXT,
+    drops_json TEXT,
     UNIQUE (patient_key, local_date)
 );
 CREATE TABLE IF NOT EXISTS run_notices (
@@ -330,3 +332,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     _add_column(conn, "brady_events", "kind", "TEXT")
     _add_column(conn, "note_events", "due_text", "TEXT")
     _add_column(conn, "note_events", "topic", "TEXT")
+    # summary-v3: where "what changed" starts, and the guard's drop counts.
+    _add_column(conn, "summaries", "since_at", "TEXT")
+    _add_column(conn, "summaries", "drops_json", "TEXT")

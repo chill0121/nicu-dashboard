@@ -34,7 +34,8 @@ def run(items, section="progress"):
 def test_keeps_item_without_numbers_and_returns_all_reason_keys():
     kept, drops = run([("Doing well with feeds.", ["note:n1"])])
     assert [i.text for i in kept] == ["Doing well with feeds."]
-    assert drops == {"no_refs": 0, "unknown_ref": 0, "number_not_in_source": 0, "empty_text": 0}
+    assert drops == {"no_refs": 0, "unknown_ref": 0, "number_not_in_source": 0, "empty_text": 0,
+                     "not_new": 0, "not_current": 0}
 
 
 def test_drop_no_refs():
@@ -111,3 +112,14 @@ def test_drop_counts_sum_across_sections():
     f = facts(progress=[("a", [])], concerns=[("b", [])], goals=[("c", ["note:n1"])])
     out, drops = guard.apply(f, inputs())
     assert drops["no_refs"] == 2 and [i.text for i in out.goals] == ["c"]
+
+
+def test_a_cited_notes_own_date_is_a_source_number():
+    kept, _ = run([("Stable as of Dec 10.", ["note:n1"])])
+    assert len(kept) == 1
+    kept, drops = run([("Stable as of Dec 9.", ["note:n1"])])  # not the day it was written
+    assert kept == [] and drops["number_not_in_source"] == 1
+
+
+def test_a_notes_time_of_day_is_not_a_source_number():
+    assert run([("Took 8 mL.", ["note:n1"])])[0] == []  # written at 08:00

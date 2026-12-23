@@ -1,16 +1,17 @@
 """The verified timeline for the whole stay: one compact line per item.
 
-Built only from derived tables (measurements, feeding orders, intakes, IDFS, brady day
-flags, respiratory support, flagged labs, note events). Raw note text never appears; the
+Built only from derived tables (measurements, feeding orders, intakes, IDFS, oral totals, bed
+and caffeine changes, brady day flags, respiratory support, flagged labs, note events). Raw note text never appears; the
 only free text is a note event's quote, which the extraction guard already verified.
 Items are ordered by (day, kind, ref); refs are unique and stable across rebuilds.
 """
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from nicu.derive import brady, followups, growth
+from nicu.derive.pathhome import CHARTING_ROLES
 from nicu.derive.timeutil import local_day, today
 
 __all__ = ["TimelineItem", "build_timeline"]
@@ -22,6 +23,9 @@ class TimelineItem:
     day: date
     kind: str
     text: str
+    at: str = ""  # when it was charted or first written ("" for day-long items)
+    last_day: date | None = None  # events: the last day a note repeated it
+    latest: bool = False  # the newest item of its kind (labs: of its test)
 
 
 def _num(v: float) -> str:
@@ -36,11 +40,11 @@ def _words(value: str | None) -> str:
     return (value or "").replace("_", " ")
 
 
-def _latest_per_day(conn, table: str, cols: str, key: str, tz: str, end: date):
+def _latest_per_day(conn, table: str, cols: str, key: str, tz: str, end: date, extra: str = ""):
     """{local day: row} with the latest `at` of each day (ties: greatest doc_id)."""
     out: dict[date, sqlite3.Row] = {}
     for r in conn.execute(
-        f"SELECT {cols}, at, doc_id FROM {table} WHERE patient_key=? AND at IS NOT NULL "
+        f"SELECT {cols}, at, doc_id FROM {table} WHERE patient_key=? AND at IS NOT NULL {extra}"
         "ORDER BY at, doc_id, rowid",
         (key,),
     ):
@@ -57,7 +61,7 @@ def _measure(conn, key, tz, end):
         for p in growth.daily_points(conn, key, kind, tz, end):
             day = local_day(p.at, tz)
             yield TimelineItem(f"{prefix}:{day}", day, "weight" if prefix == "wt" else prefix,
-                               f"{label} {_num(p.value)} {unit}")
+                               f"{label} {_num(p.value)} {unit}", p.at)
 
 
 def _feeding(conn, key, tz, end):
@@ -79,7 +83,7 @@ def _feeding(conn, key, tz, end):
         if r["ml_per_kg_day"] is not None:
             parts.append(f"{_num(r['ml_per_kg_day'])} mL/kg/day")
         if parts:
-            yield TimelineItem(f"order:{day}", day, "order", "Feeding order: " + ", ".join(parts))
+            yield TimelineItem(f"order:{day}", day, "order", "Feeding order: " + ", ".join(parts), r["at"])
     for day, r in _latest_per_day(conn, "intakes", "total_ml, ml_per_kg", key, tz, end).items():
         parts = []
         if r["total_ml"] is not None:
@@ -87,11 +91,11 @@ def _feeding(conn, key, tz, end):
         if r["ml_per_kg"] is not None:
             parts.append(f"{_num(r['ml_per_kg'])} mL/kg")
         if parts:
-            yield TimelineItem(f"intake:{day}", day, "intake", "Intake: " + ", ".join(parts))
+            yield TimelineItem(f"intake:{day}", day, "intake", "Intake: " + ", ".join(parts), r["at"])
     for day, r in _latest_per_day(conn, "idfs_scores", "readiness, quality", key, tz, end).items():
         parts = [f"{n} {r[n]}" for n in ("readiness", "quality") if r[n] is not None]
         if parts:
-            yield TimelineItem(f"idfs:{day}", day, "idfs", "IDFS " + ", ".join(parts))
+            yield TimelineItem(f"idfs:{day}", day, "idfs", "IDFS " + ", ".join(parts), r["at"])
 
 
 def _brady(conn, key, tz, now, end):
@@ -121,11 +125,33 @@ def _resp(conn, key, tz, end):
         if not mode or mode == "not_stated" or mode == previous:
             continue  # only changes are listed
         previous = mode
-        yield TimelineItem(f"resp:{day}", day, "resp", "Breathing support: " + _words(mode))
+        yield TimelineItem(f"resp:{day}", day, "resp", "Breathing support: " + _words(mode), r["at"])
+
+
+def _care(conn, key, tz, end):
+    """Total by mouth per day, and bed and caffeine changes as doctors and nurses state them."""
+    for day, r in _latest_per_day(conn, "oral_totals", "volume_ml, percent", key, tz, end,
+                                 "AND period != 'shift' ").items():
+        parts = [f"{_num(r['percent'])}%"] if r["percent"] is not None else []
+        if r["volume_ml"] is not None:
+            parts.append(f"{_num(r['volume_ml'])} mL in 24 h")
+        yield TimelineItem(f"oral:{day}", day, "oral", "By mouth: " + ", ".join(parts), r["at"])
+    roles = dict(conn.execute("SELECT doc_id, role FROM visits WHERE patient_key=?", (key,)).fetchall())
+    previous: dict[str, str] = {}
+    for r in conn.execute(
+        "SELECT kind, value, at, doc_id FROM care_status WHERE patient_key=? AND at IS NOT NULL "
+        "AND value IS NOT NULL AND value != 'not_stated' ORDER BY at, doc_id, rowid", (key,),
+    ).fetchall():
+        day = local_day(r["at"], tz)
+        if day > end or roles.get(r["doc_id"]) not in CHARTING_ROLES or previous.get(r["kind"]) == r["value"]:
+            continue
+        previous[r["kind"]] = r["value"]
+        name, label = ("bed", "Bed") if r["kind"] == "crib" else ("caffeine", "Caffeine")
+        yield TimelineItem(f"{name}:{day}", day, name, f"{label}: {_words(r['value'])}", r["at"])
 
 
 def _events(conn, key, tz, end):
-    seen: set[str] = set()
+    found: dict[str, TimelineItem] = {}
     for r in conn.execute(
         "SELECT at, doc_id, category, quote FROM note_events WHERE patient_key=? "
         "AND at IS NOT NULL AND category IS NOT NULL AND quote IS NOT NULL ORDER BY at, doc_id, rowid",
@@ -133,11 +159,14 @@ def _events(conn, key, tz, end):
     ):
         day = local_day(r["at"], tz)
         ref = f"event:{r['category']}:{followups.quote_key(r['quote'])}"
-        if day > end or ref in seen:
-            continue  # copy-forward text repeated in later notes is one event
-        seen.add(ref)
+        if day > end:
+            continue
+        if ref in found:  # copy-forward text repeated in later notes is one event
+            found[ref] = replace(found[ref], last_day=day)
+            continue
         label = followups.CATEGORY_LABELS.get(r["category"], followups.CATEGORY_LABELS["other"])
-        yield TimelineItem(ref, day, "event", f'{label}: "{_compact(r["quote"])}"')
+        found[ref] = TimelineItem(ref, day, "event", f'{label}: "{_compact(r["quote"])}"', r["at"], day)
+    yield from found.values()
 
 
 def _labs(conn, key, tz, end):
@@ -171,7 +200,7 @@ def _labs(conn, key, tz, end):
         if is_latest:
             note += ", latest for this test"
         yield TimelineItem(f"lab:{r['resource_id'] or (r['code'] or '') + '@' + r['at']}", day,
-                           "lab", f"{name} {value} {unit}".strip() + f" ({note})")
+                           "lab", f"{name} {value} {unit}".strip() + f" ({note})", r["at"], None, is_latest)
 
 
 def build_timeline(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> list[TimelineItem]:
@@ -179,7 +208,11 @@ def build_timeline(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -
     items: dict[str, TimelineItem] = {}
     for gen in (_measure(conn, key, tz, end), _feeding(conn, key, tz, end),
                 _brady(conn, key, tz, now, end), _resp(conn, key, tz, end),
-                _events(conn, key, tz, end), _labs(conn, key, tz, end)):
+                _care(conn, key, tz, end), _events(conn, key, tz, end), _labs(conn, key, tz, end)):
         for item in gen:
             items.setdefault(item.ref, item)
+    newest = {i.kind: i for i in sorted(items.values(), key=lambda i: (i.day, i.at))
+              if i.kind not in ("event", "lab", "brady")}
+    for i in newest.values():
+        items[i.ref] = replace(i, latest=True)
     return sorted(items.values(), key=lambda i: (i.day, i.kind, i.ref))

@@ -1270,6 +1270,9 @@ _ANCHOR_BY_PREFIX = {
     "idfs": ("#feeds", "feeding skills score"),
     "brady": ("#brady", "bradycardia counts"),
     "lab": ("#tests", "labs"),
+    "oral": ("#pathhome", "amount by mouth"),
+    "bed": ("#pathhome", "bed"),
+    "caffeine": ("#pathhome", "caffeine"),
 }
 
 
@@ -1365,6 +1368,16 @@ def _source_links(
     ]
 
 
+def _changed_title(conn, key: str, local_date: str) -> str:
+    last = summary_store.previous(conn, key, local_date)
+    if last is None:
+        return "What changed in the last day"
+    day, written = date.fromisoformat(last[0]), date.fromisoformat(local_date)
+    if (written - day).days == 1:
+        return "What changed since yesterday's summary"
+    return f"What changed since the summary of {day:%b} {day.day}"
+
+
 def build_summary(
     conn: sqlite3.Connection,
     cfg: Config,
@@ -1388,14 +1401,16 @@ def build_summary(
     notes = _note_labels(conn, key, tz, note_ids)
     docs = _ref_docs(conn, key, tz)
     sections = []
-    for attr, title in SUMMARY_SECTIONS:
+    since = _parse(got.row.since_at)  # None: written before summary-v3, nothing to compare with
+    leading = (("whats_new", _changed_title(conn, key, got.local_date)),) if since else ()
+    for attr, title in (*leading, *SUMMARY_SECTIONS):
         items = [
             SummaryItemVM(
                 friendly_dates(i.text), _source_links(i.refs, notes, docs, has_data)
             )
             for i in getattr(got.facts, attr)
         ]
-        if items:
+        if items or attr == "whats_new":  # nothing new is said, not left out
             sections.append((title, items))
     return SummaryVM(
         through_text=_fmt_local(through, tz) if through else NOT_STATED,

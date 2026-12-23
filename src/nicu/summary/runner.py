@@ -92,10 +92,10 @@ def skip_reason(conn, cfg, key: str, now: datetime, inputs: SummaryInputs,
     return None
 
 
-def _call(client, model: str, inputs: SummaryInputs):
+def _call(client, model: str, inputs: SummaryInputs, effort: str = "low"):
     """(status, facts, input_tokens, output_tokens); an exception becomes api_error."""
     try:
-        resp = client.messages.create(**build_request(model, inputs))
+        resp = client.messages.create(**build_request(model, inputs, effort=effort))
     except (KeyboardInterrupt, SystemExit):
         raise
     except anthropic.APIError:
@@ -108,6 +108,8 @@ def _call(client, model: str, inputs: SummaryInputs):
         return "refused", None, tin, tout
     if stop == "max_tokens":
         return "truncated", None, tin, tout
+    if stop == "schema_enforcement_failed":  # models after 5.5: the output broke the schema
+        return "invalid", None, tin, tout
     body = next(
         (b.text for b in getattr(resp, "content", None) or []
          if getattr(b, "type", None) == "text" and isinstance(getattr(b, "text", None), str)),
@@ -127,7 +129,9 @@ def summarize_patient(
 ) -> SummaryResult:
     now = _utc(now)
     model = cfg.summary.model
-    inputs = build_inputs(conn, key, cfg.timezone, now, cfg.summary.recent_days)
+    last = store.previous(conn, key, _local_date(cfg, now))
+    since = _instant(last[1]) if last else None
+    inputs = build_inputs(conn, key, cfg.timezone, now, cfg.summary.recent_days, since)
     reason = skip_reason(conn, cfg, key, now, inputs, force)
     if reason is not None:
         return SummaryResult(reason)
@@ -155,6 +159,7 @@ def summarize_patient(
         status=status, summary_json=payload,
         through_note_at=inputs.through_note_at if status == "ok" else None,
         input_tokens=tin, output_tokens=tout, usd=usd, created_at=now.isoformat(),
-        attempts=attempts,
+        attempts=attempts, since_at=inputs.since,
+        drops_json=json.dumps({k: v for k, v in drops.items() if v}) if facts is not None else None,
     ))
     return SummaryResult(status, usd, drops, (tin, tout))

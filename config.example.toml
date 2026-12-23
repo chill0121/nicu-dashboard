@@ -43,7 +43,7 @@ ga_days = 0
 # max_notes_per_run = 60
 # max_usd_per_run = 2.0
 # max_workers = 4
-# summary_model = "claude-sonnet-5-5"
+# summary_model = "claude-sonnet-5-6"
 # summary_max_usd_per_run = 1.0
 # summary_recent_days = 3
 

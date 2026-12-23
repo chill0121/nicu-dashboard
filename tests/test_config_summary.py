@@ -15,7 +15,7 @@ def _cfg(tmp_path, ai_text: str):
 
 def test_defaults():
     cfg = load_config(EXAMPLE)
-    assert cfg.summary == SummaryConfig("claude-sonnet-5-5", 1.0, 3)
+    assert cfg.summary == SummaryConfig("claude-sonnet-5-6", 1.0, 3)
 
 
 def test_values_parsed_and_existing_ai_untouched(tmp_path):

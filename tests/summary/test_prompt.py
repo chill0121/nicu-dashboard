@@ -19,7 +19,7 @@ def inputs(note_text="Gained weight.", quote="Weight 1,250 g"):
 
 def test_request_shape():
     req = build_request("m", inputs())
-    assert PROMPT_VERSION == "summary-v2"
+    assert PROMPT_VERSION == "summary-v3"
     assert req["model"] == "m" and req["max_tokens"] == 4000
     assert req["output_config"] == {
         "effort": "low", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}

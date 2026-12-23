@@ -36,6 +36,7 @@ class SummaryItem(BaseModel):
 class SummaryFacts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    whats_new: list[SummaryItem] = []  # default: summaries stored before summary-v3 have none
     progress: list[SummaryItem]
     concerns: list[SummaryItem]
     goals: list[SummaryItem]
@@ -59,6 +60,7 @@ def _clean(node):
             for prop in node["properties"].values():
                 prop.pop("description", None)
         node.pop("description", None)
+        node.pop("default", None)
         for value in node.values():
             _clean(value)
     elif isinstance(node, list):

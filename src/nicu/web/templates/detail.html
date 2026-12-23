@@ -24,8 +24,8 @@
 <nav aria-label="On this page">
   <ul class="plain jump">
     <li><a class="subj-followups" href="#followups">Follow-ups</a></li>
-    {% if vm.steps %}<li><a class="subj-home" href="#pathhome">Path home</a></li>{% endif %}
     {% if vm.summary %}<li><a class="subj-summary" href="#summary">Stay summary</a></li>{% endif %}
+    {% if vm.steps %}<li><a class="subj-home" href="#pathhome">Path home</a></li>{% endif %}
     <li><a class="subj-growth" href="#growth">Growth</a></li>
     {% if vm.has_data %}
     <li><a class="subj-brady" href="#brady">Brady</a></li>
@@ -49,6 +49,8 @@
 </section>
 {% endif %}
 
+{% include "_summary.html" %}
+
 {% if vm.steps %}
 <section id="pathhome" class="panel subj-home" aria-labelledby="h-pathhome">
   <h2 id="h-pathhome">Path home</h2>
@@ -63,8 +65,6 @@
   <p class="muted">What the notes last said. The care team decides when it is time to go home.</p>
 </section>
 {% endif %}
-
-{% include "_summary.html" %}
 
 <section id="growth" class="panel subj-growth" aria-labelledby="h-growth">
   <h2 id="h-growth">Growth</h2>
