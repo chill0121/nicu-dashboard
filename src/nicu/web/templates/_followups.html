@@ -12,7 +12,6 @@
       {% if (not f.reviewed or f.due_text) and f.quote_available and f.quote_text %}
       <blockquote class="followup-quote"><p class="quote-label">From the note:</p><p>{{ f.quote_text }}</p></blockquote>
       {% endif %}
-      {% if f.ask_text and not f.reviewed %}<p class="followup-ask">{{ f.ask_text }}</p>{% endif %}
       {% if source_docs.get(f.dedupe_key) %}<p class="followup-link"><a href="/patient/{{ key }}/note/{{ source_docs[f.dedupe_key] }}">See source note</a></p>
       {% elif f.source == "lab" %}<p class="followup-link"><a href="#tests">See test results</a></p>
       {% elif f.source == "computed" %}<p class="followup-link"><a href="#growth">See growth chart</a></p>{% endif %}
@@ -40,7 +39,7 @@
   </details>
   {% elif vm.has_data %}
   <h2 id="h-followups">To follow up on</h2>
-  <p class="muted">Nothing flagged. The care team is the authority.</p>
+  <p class="muted">Nothing flagged in the notes.</p>
   {% else %}
   <h2 id="h-followups">To follow up on</h2>
   <p class="muted">Nothing has been read from the notes yet.</p>

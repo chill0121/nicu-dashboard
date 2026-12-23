@@ -91,7 +91,7 @@ AFTER_NOTE_SLACK = timedelta(hours=2)
 STRIP_DAYS = 7
 WINDOW = timedelta(hours=24)
 
-SOURCE_NOTE = "from notes, may be incomplete"
+SOURCE_NOTE = "from notes"
 MAX_EVENT_DATE_AGE_DAYS = 60
 NONE_REPORTED = "none_reported"
 # Copy-forward suppression (fix round I6) applies to rows from these roles only.

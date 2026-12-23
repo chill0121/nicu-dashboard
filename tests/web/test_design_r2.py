@@ -112,7 +112,7 @@ def test_overview_tiles_hold_both_twins_before_detail_rows(db_full):
         for label in ("Weight", "Feeding", "Breathing", "Brady today"):
             assert f"<dt>{label}" in t
         assert "Not in notes" in t or "None" in t or "event" in t  # one plain brady phrase
-        assert t.count("may be incomplete") <= 1  # one qualifier at most, only when partial
+        assert "may be incomplete" not in t
         assert t.index("Weight") < t.index("Feeding") < t.index("Brady today")
         assert (
             "Respiratory" not in t and "Who visited" not in t

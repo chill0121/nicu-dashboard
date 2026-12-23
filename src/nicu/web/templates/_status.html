@@ -24,7 +24,7 @@
   </div>
   {% if failed and r.state != "running" %}
   <p class="status-note">The numbers below may be out of date.
-    {% if is_parent %}Try Refresh, or ask the care team.{% else %}Ask a parent to refresh.{% endif %}</p>
+    {% if is_parent %}Try Refresh.{% else %}Ask a parent to refresh.{% endif %}</p>
   {% endif %}
   {% if r.state != "running" %}{% for label, when in status.behind %}
   <p class="status-note">{{ label }} was not updated{% if when == "never" %} yet{% else %} this time. Last update: {{ when }}{% endif %}.</p>

@@ -188,3 +188,15 @@ def test_example_with_ai_block_uncommented_parses():
         cfg = load_config(f)
     assert cfg.keychain_service == "nicu-dashboard"
     assert cfg.ai == AiConfig()
+
+
+def test_sex_is_optional_and_checked(tmp_path):
+    EXAMPLE_TEXT = (Path(__file__).parents[1] / "config.example.toml").read_text()
+    path = tmp_path / "c.toml"
+    path.write_text(EXAMPLE_TEXT)
+    assert load_config(path).patients[0].sex == ""
+    path.write_text(EXAMPLE_TEXT.replace('label = "Twin A"\n', 'label = "Twin A"\nsex = "male"\n'))
+    assert load_config(path).patients[0].sex == "male"
+    path.write_text(EXAMPLE_TEXT.replace('label = "Twin A"\n', 'label = "Twin A"\nsex = "boy"\n'))
+    with pytest.raises(ConfigError, match="sex"):
+        load_config(path)

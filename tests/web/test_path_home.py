@@ -47,9 +47,9 @@ def test_shows_each_step_with_the_note_it_came_from(empty):
     assert "31, 37" in r["By mouth"]
     assert "open crib" in r["Bed"] and "note today" in r["Bed"]
     assert "stopped" in r["Caffeine"]
-    assert "3 days ago" in r["Last brady"] and "may be incomplete" in r["Last brady"]
+    assert "3 days ago" in r["Last brady"] and "from notes" in r["Last brady"] and "incomplete" not in r["Last brady"]
     assert "Eye exam" in r["Coming up"]
-    assert "care team decides" in text_of(sec)
+    assert "care team" not in text_of(sec)
     at = [html.index(f'id="{i}"') for i in ("followups", "keyfacts", "pathhome", "growth")]
     assert at == sorted(at) and 'href="#pathhome"' in html
 

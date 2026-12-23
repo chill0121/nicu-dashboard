@@ -20,7 +20,7 @@ from tests.web.test_task11 import full_facts, save
 
 KEY = "twin_a"
 TEMPLATES = Path(app_mod.__file__).parent / "templates"
-SAFE_ALLOWED = {"sparkline", "day_marks", "line_chart", "intake_strip", "bar_strip", "idfs_strip", "paired_line_chart"}
+SAFE_ALLOWED = {"sparkline", "day_marks", "line_chart", "intake_strip", "bar_strip", "idfs_strip", "paired_line_chart", "glucose_chart"}
 NOTE_SENTINEL = "SENTINELNOTETEXT-7731"
 QUOTE_SENTINEL = "SENTINELQUOTE-5519 repeat the head scan"
 NAME_SENTINEL = "Sentinelname Zzyzx"

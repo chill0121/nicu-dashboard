@@ -520,3 +520,19 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **The timeline** also holds the daily amount by mouth and bed and caffeine changes.
 - **Drop counts** and the start of "what changed" are stored with each summary.
 - `nicu eval-summary` scores the prompt on invented stays (`src/nicu/evals/summary_cases.py`); without `--yes` it only prints the estimate. Run it before and after a prompt or model change.
+
+## 16. Growth standard and blood sugar (2026-12-22)
+
+- **Growth charts** on a twin page place points by date. With `sex` set for a patient in the config, they show the 10th to 90th percentile band and the 50th percentile by corrected age (27 to 64 weeks) from the INTERGROWTH-21st preterm postnatal standards. Without it, no band. The caption names the standard.
+- **Why not Fenton:** its data is given out by its author on request and may not be put in a public repository. `derive/growthstd.py` is the one place to change if that data is obtained; keep it outside the repository.
+- **Two standards side by side:** a table gives the care team's Fenton percentiles (highlighted, from the newest dietitian note, read by pattern and not by a model) beside INTERGROWTH-21st ones calculated for the same measurement day. The weekly Fenton weight percentiles follow. The two can differ by 20 points or more, and a fold explains what each one compares.
+- **Average gain** over the last week in g/kg/day, from weights 5 to 7 days apart.
+- **Blood sugar** has its own section: latest reading, the last 14 days as a chart, every reading as a table. The lab's flag decides low and high; the shaded range is the lab's own.
+- **Feeding changes** (calories, tube feed length) are numbered on that chart. The last value stated on a day counts; a single day that goes straight back is treated as copied text, and therapy and lactation notes are not used. No cause is claimed.
+- The paired overview chart keeps no band.
+
+## 17. Wording (2026-12-22)
+
+- **No implied disclaimers.** The page does not repeat "ask the care team", "as written in the notes" or similar, and charts carry no "scale starts at" footnote. The AI summary keeps its disclaimer. An empty follow-up list reads "Nothing flagged in the notes."
+- **IDFS** is explained in one line: lower is better, 1 is the best score.
+- **The feeding tile** shows the average per feed beside the 24 h total: the total divided by the feeds in a day at the ordered interval, or 8 when no order states one.

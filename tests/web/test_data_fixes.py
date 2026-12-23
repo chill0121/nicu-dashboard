@@ -62,6 +62,31 @@ def test_intake_older_than_36_hours_is_called_older(empty):
     assert c.feed_tile_sub.startswith("24 h total, older note")
 
 
+def test_feeding_tile_shows_the_average_per_feed_beside_the_24_h_total(empty):
+    conn, cfg = empty
+    add_intake(conn, NOW - timedelta(hours=3))
+    total = conn.execute("SELECT total_ml FROM intakes").fetchone()[0]
+    c = build_overview(conn, cfg, NOW).cards[0]
+    assert c.feed_tile_per_feed == f"about {round(total / 8)} mL per feed"  # every 3 hours unless ordered otherwise
+    for path in ("/", "/patient/twin_a"):
+        assert c.feed_tile_per_feed in text_of(get(conn, cfg, path).text)
+
+
+def test_average_per_feed_follows_the_ordered_interval(empty):
+    conn, cfg = empty
+    add_intake(conn, NOW - timedelta(hours=3))
+    total = conn.execute("SELECT total_ml FROM intakes").fetchone()[0]
+    conn.execute("INSERT INTO feeding_orders (patient_key, doc_id, at, volume_ml, interval_hours)"
+                 " VALUES ('twin_a','o1',?,40,4)", ((NOW - timedelta(hours=5)).isoformat(),))
+    conn.commit()
+    assert build_overview(conn, cfg, NOW).cards[0].feed_tile_per_feed == f"about {round(total / 6)} mL per feed"
+
+
+def test_no_average_per_feed_without_a_24_h_total(empty):
+    conn, cfg = empty
+    assert build_overview(conn, cfg, NOW).cards[0].feed_tile_per_feed == ""
+
+
 def test_partial_run_names_only_the_twin_that_was_missed(empty):
     conn, cfg = empty
     run(conn, NOW - timedelta(hours=5), twin_a="ok", twin_b="ok")

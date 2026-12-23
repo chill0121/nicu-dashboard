@@ -49,7 +49,6 @@ def test_detail_keyfacts_and_growth(db):
     assert vm.card.weight_lboz in key_facts
     assert vm.growth.latest_lboz in growth
     assert re.search(r"Latest [\d,]+ g \(\d+ (lb \d+ )?oz\) on", growth)
-    assert "Scale starts at" in growth and not re.search(r"Scale starts at [^<]*oz", growth)
     assert not re.search(r"(Up|Down) [\d,]+ g[^<]*oz", growth)  # change text: grams only
 
 

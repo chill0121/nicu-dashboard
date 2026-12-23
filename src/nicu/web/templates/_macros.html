@@ -34,7 +34,7 @@
 
 {% macro brady_stat(c) %}
 {% set quiet = c.brady_value.startswith("Not in notes") %}
-{% call stat("Brady today", "subj-brady" ~ (" is-quiet" if quiet else ""), "from notes, may be incomplete" if c.brady_partial else "") %}
+{% call stat("Brady today", "subj-brady" ~ (" is-quiet" if quiet else ""), "from notes" if c.brady_partial else "") %}
   <span class="stat-value{% if not c.brady_value[0]|int(-1) >= 0 %} is-text{% endif %}{% if quiet %} is-empty{% endif %}">{{ c.brady_value }}</span>
   {% if c.brady_sub %}<span class="stat-sub">{{ c.brady_sub }}</span>{% endif %}
 {% endcall %}
@@ -43,6 +43,7 @@
 {% macro feeding_stat(c) %}
 {% call stat("Feeding", "subj-feeds") %}
   <span class="stat-value{% if c.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ c.feed_tile_value }}</span>
+  {% if c.feed_tile_per_feed %}<span class="stat-sub is-inline">{{ c.feed_tile_per_feed }}</span>{% endif %}
   {% if c.feed_tile_sub %}<span class="stat-sub">{{ c.feed_tile_sub }}</span>{% endif %}
 {% endcall %}
 {% endmacro %}
@@ -62,14 +63,13 @@
 <div class="idfs subj-feeds">
   <p class="idfs-latest"><span class="idfs-kicker">Feeding-skills score (IDFS), latest</span>
     <strong class="idfs-now">{% if last.readiness is not none %}readiness {{ last.readiness }}{% endif %}{% if last.readiness is not none and last.quality is not none %}, {% endif %}{% if last.quality is not none %}quality {{ last.quality }}{% endif %}</strong>
-    <span class="muted idfs-when">{{ last.day_text }} {{ last.time_text }}, as written in the notes</span>{{ tag_html }}</p>
-  <p class="muted idfs-scale">Scores as written in the notes: readiness is read on a scale of 1 to 5 and quality on 1 to 4. Dots sit in one line in time order; their height means nothing.</p>
+    <span class="muted idfs-when">{{ last.day_text }} {{ last.time_text }}</span>{{ tag_html }}</p>
+  <p class="muted idfs-scale">Lower is better: 1 is the best score.</p>
   {% if history|length > 1 %}<p class="muted idfs-cap">Last {{ history|length }} scores, oldest to latest</p>{% endif %}
   {% for name, vals in (("Readiness", history|map(attribute="readiness")|list), ("Quality", history|map(attribute="quality")|list)) %}
   {% if vals|reject("none")|list %}
   <figure class="idfs-row"><figcaption class="muted">{{ name }}</figcaption>{{ idfs_strip(vals, days, name=name, times=times)|safe }}</figure>
   {% endif %}
   {% endfor %}
-  <p class="idfs-ask">Ask the care team what these scores mean and what comes next.</p>
 </div>
 {% endmacro %}

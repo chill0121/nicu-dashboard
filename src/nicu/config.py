@@ -28,6 +28,7 @@ class PatientConfig:
     birth_date: date
     ga_weeks: int
     ga_days: int
+    sex: str = ""  # "male" or "female"; "" = not given, so no growth standard is drawn
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,13 @@ def _get(table: dict, name: str, typ: type, where: str):
     if not isinstance(val, typ) or (typ is int and isinstance(val, bool)):
         raise ConfigError(f"config key {full} must be {typ.__name__}")
     return val
+
+
+def _sex(table: dict, where: str) -> str:
+    sex = table.get("sex", "")
+    if sex not in ("", "male", "female"):
+        raise ConfigError(f'config key {where}.sex must be "male" or "female"')
+    return sex
 
 
 def _parse_timezone(raw: dict) -> str:
@@ -384,6 +392,7 @@ def load_config(path: Path | None = None) -> Config:
                 birth_date=_get(p, "birth_date", date, where),
                 ga_weeks=_get(p, "ga_weeks", int, where),
                 ga_days=_get(p, "ga_days", int, where),
+                sex=_sex(p, where),
             )
         )
     keys = [p.key for p in patients]

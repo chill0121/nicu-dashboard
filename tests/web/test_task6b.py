@@ -53,7 +53,7 @@ def test_reassurance_only_for_twin_with_data(empty):
     t = text_of(make_client(conn, cfg).get("/", headers=PARENT).text)
     vm = build_overview(conn, cfg, NOW)
     assert vm.cards[0].has_data and not vm.cards[1].has_data
-    assert t.count("Nothing flagged. The care team is the authority.") >= 1
+    assert t.count("Nothing flagged in the notes.") >= 1
     assert "Nothing stated in the notes yet" in t  # Twin B tile: no follow-up reassurance
 
 
@@ -271,7 +271,7 @@ def test_failed_status_neutral_with_next_step(empty):
     assert vm.run_state == "failed"
     p = text_of(make_client(conn, cfg).get("/", headers=PARENT).text)
     assert f"Update failed. Last successful update: {vm.updated_at_text}." in p
-    assert "The numbers below may be out of date. Try Refresh, or ask the care team." in p
+    assert "The numbers below may be out of date. Try Refresh." in p
     f = text_of(make_client(conn, cfg).get("/", headers=FAMILY).text)
     assert "The numbers below may be out of date. Ask a parent to refresh." in f
     assert "Try Refresh" not in f
@@ -294,7 +294,7 @@ def test_feeding_wording_and_no_idfs_explainer(empty):
     _add_feeding(conn)
     c = build_overview(conn, cfg, NOW).cards[0]
     assert "intake 328 mL in 24 h (226.7 mL/kg/day), note " in c.feeding_text
-    assert "Feeding-skills score (IDFS): readiness 1, quality 4, as written in the notes" in c.feeding_text
+    assert "Feeding-skills score (IDFS): readiness 1, quality 4" in c.feeding_text
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert "what is this?" not in html and "not simply better" not in html
 

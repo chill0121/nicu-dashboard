@@ -1118,7 +1118,7 @@ def test_last_24h_dated_row_with_time_in_window_counts(conn):
 
 
 def test_source_tag_constant():
-    assert SOURCE_NOTE == "from notes, may be incomplete"
+    assert SOURCE_NOTE == "from notes"
 
 
 # --- task 15: malformed date, partial-shift none ---------------------------------------

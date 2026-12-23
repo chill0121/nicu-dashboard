@@ -40,7 +40,7 @@
     {{ row_close() }}
 
     {% if not card.nothing_stated %}
-    {{ row_open("Feeding", card.feed_tile_value ~ (" " ~ card.feed_tile_sub if card.feed_tile_sub else ""), "subj-feeds") }}
+    {{ row_open("Feeding", card.feed_tile_value ~ (", " ~ card.feed_tile_per_feed if card.feed_tile_per_feed else "") ~ (" · " ~ card.feed_tile_sub if card.feed_tile_sub else ""), "subj-feeds") }}
     {% if card.idfs_history %}
     {% if card.feeding_main_text %}<p>{{ card.feeding_main_text }}{{ tag("feeding_text") }}</p>{% endif %}
     {{ m.idfs_block(card.idfs_history, "" if card.feeding_main_text else tag("feeding_text")) }}

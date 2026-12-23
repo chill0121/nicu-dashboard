@@ -426,7 +426,6 @@ a.tag::after { content: ""; position: absolute; inset: -12px -6px; }
 .idfs-now { font: 600 var(--font-size-lg)/1.2 var(--font-display); margin-right: var(--space-2); }
 .idfs-when { display: inline-block; }
 .idfs-cap, .idfs-scale { margin: 0 0 var(--space-1); }
-.idfs-ask { margin: var(--space-1) 0 0; font-weight: 600; }
 .idfs-row { margin: 0 0 var(--space-2); }
 .idfs-row figcaption { font-size: var(--font-size-xs); font-weight: 700; }
 .idfs-row svg { color: var(--subject); }
@@ -580,7 +579,6 @@ svg { max-width: 100%; height: auto; }
 .followup-quote p { margin: 0; overflow-wrap: anywhere; }
 .followup-quote .quote-label { color: var(--color-muted); font-size: var(--font-size-sm); }
 .followup-due { margin: var(--space-1) 0; }
-.followup-ask { margin: 0 0 var(--space-1); }
 .followup-reviewed .followup-main { margin: 0; }
 .followup-reviewed .status-text { color: var(--color-muted); }
 .lab { display: grid; gap: var(--space-1); }
@@ -713,3 +711,25 @@ svg { max-width: 100%; height: auto; }
 .delta-up { color: var(--delta-up); }
 .delta-down { color: var(--delta-down); }
 .delta-flat { color: var(--color-muted); }
+
+/* Growth standard band and blood sugar chart. The band is a neutral backdrop, never a verdict. */
+.band { fill: var(--color-muted); opacity: 0.2; }
+.band-mid { fill: none; stroke: var(--color-muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.glucose-now { font: 600 var(--font-size-xl)/1.1 var(--font-display); }
+.glucose-mark.is-low, .glucose-mark.is-high { fill: var(--color-alert); }
+.feed-change line { stroke: var(--color-text); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.feed-change circle { fill: var(--color-text); }
+.feed-change text { fill: var(--color-bg); }
+.feed-changes li { display: flex; gap: var(--space-2); padding: var(--space-1) 0; }
+.change-no {
+  flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; text-align: center;
+  background: var(--color-text); color: var(--color-bg); font-size: var(--font-size-sm); font-weight: 700; line-height: 1.5rem;
+}
+
+.percentiles { margin: var(--space-3) 0; }
+.percentiles caption { text-align: left; font-weight: 700; margin-bottom: var(--space-1); }
+.percentiles thead th { vertical-align: bottom; font-size: var(--font-size-xs); }
+.percentiles td { color: var(--color-muted); }
+.percentiles thead td { border-top: 0; }
+.percentiles .is-main { background: var(--color-raised); color: var(--color-text); }
+.percentiles td.is-main { font-weight: 700; font-size: var(--font-size-lg); }

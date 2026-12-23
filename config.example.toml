@@ -27,6 +27,7 @@ label = "Twin A"
 birth_date = 2026-01-01
 ga_weeks = 32
 ga_days = 0
+# sex = "male"  # or "female": draws the growth standard on the growth charts
 
 [[patients]]
 key = "twin_b"

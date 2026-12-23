@@ -13,10 +13,10 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from nicu.config import DEFAULT_TIMEZONE, Config, PatientConfig
-from nicu.derive import brady, followups
+from nicu.derive import brady, followups, glucose, growthnote, growthstd
 from nicu.derive.age import age_info
 from nicu.derive.feeding import feeding_card
-from nicu.derive.growth import Point, daily_points, growth
+from nicu.derive.growth import Point, daily_points, gain_g_per_kg_day, growth
 from nicu.derive.pathhome import path_home
 from nicu.derive.timeutil import local_day
 from nicu.derive.timeutil import today as local_today
@@ -30,6 +30,7 @@ NEVER = "never"
 TAG_NOTE = "from note"
 TAG_MEASURED = "measured"
 NEW_RESULTS_WINDOW = timedelta(hours=24)  # a lab first seen within this is "new"
+FEED_INTERVAL_HOURS = 3.0  # when no order states one
 INTAKE_OLD_AFTER = timedelta(hours=36)  # notes state intake about once a day
 PREVIEW_CHARS = 200
 QUOTE_CHARS = 140
@@ -47,24 +48,6 @@ FOLLOWUP_SOURCE_TEXT = {
     "note": "from note",
     "computed": "calculated by this page from weights",
 }
-_ASK = "Ask the care team "
-ASK_TEXT = {
-    "respiratory_change": _ASK + "what the change in breathing support means and what comes next.",
-    "infection_workup": _ASK + "what is being checked and when the results will be known.",
-    "antibiotics": _ASK + "why the antibiotics were started and how long they will be given.",
-    "medication_change": _ASK + "what changed in the medication and why.",
-    "transfusion": _ASK + "why the transfusion was needed and what happens next.",
-    "new_diagnosis": _ASK + "what the diagnosis means and what the plan is.",
-    "procedure": _ASK + "about the procedure and how it went.",
-    "imaging_result": _ASK + "what the imaging showed and whether anything changes.",
-    "test_planned": _ASK + "about the planned test and when it will happen.",
-    "family_meeting": _ASK + "when the family meeting will be and what will be covered.",
-    "discharge_planning": _ASK + "what is still needed before going home.",
-    "phototherapy": _ASK + "how long the light treatment is expected to last.",
-    "other": _ASK + "about this note.",
-    "lab_flag": _ASK + "what the flagged result means.",
-    "weight_down": _ASK + "what the weight change means and whether anything needs to change.",
-}
 
 
 @dataclass(frozen=True)
@@ -79,7 +62,6 @@ class FollowUpVM:
     # Task 7b, additive:
     source: str = ""  # lab, note or computed
     quote_text: str = field(default="", repr=False)  # first QUOTE_CHARS of the note quote
-    ask_text: str = ""
     reviewed_at_text: str = ""
     due_text: str = ""  # "Dec 28" or "week of Dec 28" when the quote names an upcoming date
 
@@ -139,6 +121,7 @@ class TwinCardVM:
     brady_24h_text: str = ""
     feed_tile_value: str = ""  # intake in the last 24 h, else the last feed, else "not stated"
     feed_tile_sub: str = ""
+    feed_tile_per_feed: str = ""  # average per feed when the value is a 24 h total
     resp_when_text: str = ""  # "note yesterday · Mon 10:30 AM": the note resp_text is from
     # Design round 3, additive: one plain brady wording for tiles and card.
     brady_value: str = ""  # "2 events", "None reported", "Not in notes today", ...
@@ -215,6 +198,20 @@ class HeaderVM:
     corrected_text: str = ""  # "corrected age 32 weeks 2 days"
 
 
+_GROWTH_KINDS = {"weight": "weight_g", "length": "length_cm", "head": "head_cm"}
+
+
+@dataclass(frozen=True)
+class PercentileVM:
+    """The same measurements on two growth charts: the care team's (from the note) and ours."""
+
+    chart: str  # the chart the care team names, "" when no note gives a percentile
+    when: str
+    calculated: bool
+    rows: list[tuple[str, str, str]]  # (measure, care team's, calculated); "-" when unknown
+    weekly: list[str]  # the care team's weight percentiles, oldest first
+
+
 @dataclass(frozen=True)
 class GrowthVM:
     weight: list[tuple[date, float]]
@@ -226,6 +223,10 @@ class GrowthVM:
     tags: dict[str, str] = field(default_factory=dict)
     latest_lboz: str = ""
     latest_lboz_words: str = ""
+    gain_text: str = ""  # average gain per kg over the last week
+    bands: dict[str, list[growthstd.Band]] = field(default_factory=dict)  # by weight/length/head
+    percentiles: PercentileVM | None = None
+    babies: str = ""  # "boys" or "girls" when the growth standard is drawn
 
 
 @dataclass(frozen=True)
@@ -318,6 +319,26 @@ class StepVM:
 
 
 @dataclass(frozen=True)
+class GlucoseVM:
+    """The blood sugar section: the latest reading, the last two weeks as a chart, all as a table."""
+
+    latest_text: str
+    latest_flag: str  # "flagged low", "flagged high" or ""
+    when_text: str
+    count_text: str
+    range_text: str
+    chart: list[tuple[date, float, float, str, str]]
+    changes: list[tuple[date, str]]
+    ref: tuple[float | None, float | None]
+    start: date
+    end: date
+    table: list[tuple[str, str, str]]  # (when, value, flag), newest first
+
+
+GLUCOSE_DAYS = 14
+
+
+@dataclass(frozen=True)
 class DetailVM:
     header: HeaderVM
     followups: list[FollowUpVM]
@@ -332,6 +353,7 @@ class DetailVM:
     notes_shown: int = NOTES_SHOWN
     card: TwinCardVM | None = None  # the same facts the overview tile shows
     steps: list[StepVM] = field(default_factory=list)  # "Path home"; empty before any data
+    glucose: GlucoseVM | None = None  # None: no blood sugar result at all
 
 
 def fmt_weight(grams: float | None) -> str:
@@ -550,6 +572,17 @@ def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
     return NOT_STATED, ""
 
 
+def _per_feed(conn, key: str, now: datetime) -> str:
+    """The 24 h intake averaged over the day's feeds; "" without a 24 h total."""
+    card = feeding_card(conn, key, "", now)
+    if card.intake is None or card.intake.total_ml is None:
+        return ""
+    hours = card.order.interval_hours if card.order else None
+    if hours is None or not 1 <= hours <= 6:
+        hours = FEED_INTERVAL_HOURS
+    return f"about {round(card.intake.total_ml * hours / 24)} mL per feed"
+
+
 def _length_head(g) -> tuple[str, str]:
     parts = []
     if g.length is not None:
@@ -608,7 +641,7 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
             scores.append(f"readiness {i.readiness}")
         if i.quality is not None:
             scores.append(f"quality {i.quality}")
-        idfs = "Feeding-skills score (IDFS): " + ", ".join(scores) + ", as written in the notes"
+        idfs = "Feeding-skills score (IDFS): " + ", ".join(scores)
     return order, feed, intake, idfs, (newest[1] if newest else "")
 
 
@@ -659,7 +692,7 @@ def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
 
     "none reported" is shown as such only when the notes cover the whole day; a none for part
     of the day reads "None noted" and sets `partial` (the page then adds the one tag
-    "from notes, may be incomplete"). Nothing stated reads "Not in notes", never as none.
+    "from notes"). Nothing stated reads "Not in notes", never as none.
     """
     if not has_data:
         return BRADY_NOT_YET, "", False
@@ -811,7 +844,6 @@ def _followup_vm(
         quote_available=bool(i.quote),
         source=i.source,
         quote_text=_quote_text(i.quote) if i.source == "note" else "",
-        ask_text=ASK_TEXT.get(i.category, ASK_TEXT["other"]),
         reviewed_at_text=fmt_ago(reviewed_at, now, tz) if reviewed_at and now else "",
         due_text=_due_text(i.due, local_today(now, tz)) if now else "",
     )
@@ -912,6 +944,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         brady_24h_text=bt.last_24h_text,
         feed_tile_value=feed_value,
         feed_tile_sub=feed_sub,
+        feed_tile_per_feed=_per_feed(conn, p.key, now),
         brady_value=b_value,
         brady_sub=b_sub,
         brady_partial=b_partial,
@@ -1132,7 +1165,7 @@ def _last_brady(conn, key: str, tz: str, now: datetime) -> StepVM:
         since += " ago"
     when = f"{_abs_time(t.last_event_at, tz)}, " if t.last_event_at and t.time_stated else ""
     return StepVM("Last brady", since.removeprefix("last recorded "),
-                  f"{when}from notes, may be incomplete"
+                  f"{when}from notes"
                   + (f"; {LATER_OCCASIONAL}" if t.standing_since_last else ""))
 
 
@@ -1166,6 +1199,77 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
             _last_brady(conn, key, tz, now), StepVM("Coming up", coming or "no dates in the notes")]
 
 
+def _glucose(conn, key: str, tz: str, now: datetime) -> GlucoseVM | None:
+    found = glucose.readings(conn, key, now)
+    if not found:
+        return None
+    end = local_today(now, tz)
+    start = end - timedelta(days=GLUCOSE_DAYS - 1)
+    last = found[-1]
+
+    def flag(r) -> str:
+        return "flagged low" if r.low else "flagged high" if r.high else ""
+
+    chart = []
+    for r in found:
+        here = r.at.astimezone(ZoneInfo(tz))
+        if here.date() >= start:
+            title = f"{_num(r.value)} mg/dL {flag(r)}".strip() + f", {_fmt_local(r.at, tz)}"
+            chart.append((here.date(), here.hour + here.minute / 60, r.value,
+                          "low" if r.low else "high" if r.high else "", title))
+    low = sum(1 for c in chart if c[3] == "low")
+    if chart:
+        n = len(chart)
+        count = f"{low} of {n} reading{'s' if n != 1 else ''} in the last {GLUCOSE_DAYS} days were flagged low"
+    else:
+        count = f"No readings in the last {GLUCOSE_DAYS} days"
+    known = last.ref_low is not None and last.ref_high is not None
+    return GlucoseVM(
+        latest_text=f"{_num(last.value)} mg/dL", latest_flag=flag(last), when_text=fmt_ago(last.at, now, tz),
+        count_text=count, chart=chart, start=start, end=end,
+        range_text=f"{_num(last.ref_low)} to {_num(last.ref_high)} mg/dL" if known else "",
+        changes=[(c.day, c.text) for c in glucose.feed_changes(conn, key, tz, now) if c.day >= start],
+        ref=(last.ref_low, last.ref_high) if known else (None, None),
+        table=[(_fmt_local(r.at, tz), f"{_num(r.value)} mg/dL", flag(r)) for r in reversed(found)],
+    )
+
+
+def _ordinal(v: float) -> str:
+    if v > 99:
+        return "above 99th"
+    if v < 1:
+        return "below 1st"
+    n = round(v)
+    return f"{n}{'th' if n % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _percentiles(p: PatientConfig, series: dict[str, list], noted: list, tz: str) -> PercentileVM | None:
+    """The care team's percentiles beside the calculated ones, for the same measurement day."""
+    last = noted[-1] if noted else None
+    day = (last.measured or local_day(last.at, tz)) if last else None
+    rows, calculated = [], False
+    for name, kind in _GROWTH_KINDS.items():
+        pts = [x for x in series[name] if day is None or x[0] <= day]
+        calc = growthstd.percentile(p, kind, pts[-1][1], pts[-1][0]) if pts else None
+        calculated = calculated or calc is not None
+        theirs = getattr(last, name) if last else None
+        rows.append((name.capitalize(), _ordinal(theirs) if theirs is not None else "-",
+                     _ordinal(calc) if calc is not None else "-"))
+    if not last and not calculated:
+        return None
+    weekly = [_ordinal(x.weight) for x in noted if x.weight is not None and last and x.chart[:6] == last.chart[:6]]
+    return PercentileVM(
+        chart=last.chart if last else "", when=f"{day:%b} {day.day}" if day else "", calculated=calculated,
+        rows=rows, weekly=weekly if len(weekly) > 1 else [])
+
+
+def _growth_bands(p: PatientConfig, series: dict[str, list]) -> dict[str, list[growthstd.Band]]:
+    return {
+        name: growthstd.bands(p, _GROWTH_KINDS[name], pts[0][0], pts[-1][0]) if pts else []
+        for name, pts in series.items()
+    }
+
+
 def build_detail(
     conn: sqlite3.Connection, cfg: Config, key: str, now: datetime
 ) -> DetailVM:
@@ -1188,6 +1292,13 @@ def build_detail(
     items = followups.visible(followups.compute(conn, key, tz, now), now)
     intake_series = _intake_series(conn, key, tz, now)
     notes = _notes(conn, key, tz, now)
+    points = {
+        name: daily_points(conn, key, kind, tz, today)
+        for name, kind in _GROWTH_KINDS.items()
+    }
+    series = {name: [(local_day(x.at, tz), x.value) for x in pts] for name, pts in points.items()}
+    gain = gain_g_per_kg_day(points["weight"])
+    bands = _growth_bands(p, series)
     fvms = sorted((_followup_vm(i, tz, now) for i in items), key=lambda f: f.reviewed)  # open first
     return DetailVM(
         header=HeaderVM(key, p.label, age_text, stay_text, *_day_corrected(p, today)),
@@ -1195,24 +1306,17 @@ def build_detail(
         followups=fvms,
         unreviewed_followups=sum(1 for f in fvms if not f.reviewed),
         growth=GrowthVM(
-            weight=[
-                (local_day(x.at, tz), x.value)
-                for x in daily_points(conn, key, "weight_g", tz, today)
-            ],
-            length=[
-                (local_day(x.at, tz), x.value)
-                for x in daily_points(conn, key, "length_cm", tz, today)
-            ],
-            head=[
-                (local_day(x.at, tz), x.value)
-                for x in daily_points(conn, key, "head_cm", tz, today)
-            ],
+            **series,
             latest_text=weight_text,
             change_text=change_text,
             length_head_text=length_head_text,
             tags={"weight": _tag(g.latest), "length_head": length_head_tag},
             latest_lboz=fmt_lb_oz(g.latest.value if g.latest else None),
             latest_lboz_words=fmt_lb_oz_words(g.latest.value if g.latest else None),
+            gain_text=f"Average gain over the last week: {gain:.0f} g/kg/day" if gain is not None else "",
+            bands=bands,
+            percentiles=_percentiles(p, series, growthnote.noted_history(conn, key, now), tz),
+            babies={"male": "boys", "female": "girls"}.get(p.sex, "") if any(bands.values()) else "",
         ),
         feeding=FeedingVM(
             order_text=order or NOT_STATED,
@@ -1249,6 +1353,7 @@ def build_detail(
         ),
         card=card,
         steps=_steps(conn, key, tz, now, items) if card.has_data else [],
+        glucose=_glucose(conn, key, tz, now),
     )
 
 

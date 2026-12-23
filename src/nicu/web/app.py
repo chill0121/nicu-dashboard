@@ -30,11 +30,11 @@ from nicu.web.charts import (
     bar_strip,
     day_marks,
     fmt_num,
+    glucose_chart,
     idfs_strip,
     line_chart,
     paired_line_chart,
     paired_rows,
-    paired_scale_start,
     sparkline,
 )
 from nicu.web.refresh import (
@@ -252,9 +252,9 @@ def create_app(
         idfs_strip=idfs_strip,
         day_marks=day_marks,
         line_chart=line_chart,
+        glucose_chart=glucose_chart,
         paired_line_chart=paired_line_chart,
         paired_rows=paired_rows,
-        paired_scale_start=paired_scale_start,
         intake_strip=intake_strip,
         fmt_num=fmt_num,
         lboz_text=fmt_lb_oz,

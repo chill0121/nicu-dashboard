@@ -71,13 +71,13 @@ def test_brady_tiles_and_card_share_wording_and_one_tag(db_full):
         assert stats
         for s in stats:
             assert "not stated" not in s
-            assert s.count("may be incomplete") <= 1
-            assert ("from notes, may be incomplete" in s) == (
+            assert "may be incomplete" not in s
+            assert ('<span class="tag">from notes</span>' in s) == (
                 "last 24 h: none noted" in s or "None noted" in s
             )
     d = c.get("/patient/twin_a", headers=PARENT).text
     brady_card = re.search(r'<section id="brady".*?</section>', d, re.DOTALL).group(0)
-    assert brady_card.count("may be incomplete") <= 1
+    assert "may be incomplete" not in brady_card
     assert "not stated" not in brady_card.split("<svg")[0]  # value line, before the marks
 
 
@@ -94,8 +94,8 @@ def test_followups_are_one_compact_fold_with_details_inside(db_full):
     summary = re.search(r"<summary>.*?</summary>", sec, re.DOTALL).group(0)
     assert "2 to follow up on" in summary and "Review" in summary and 'class="fu-first"' in summary
     body = sec.split("</summary>")[1]
-    assert "followup-ask" in body and "Mark reviewed" in body  # one tap deeper
-    assert "followup-ask" not in summary and "followup-quote" not in summary
+    assert "followup-main" in body and "Mark reviewed" in body  # one tap deeper
+    assert "followup-main" not in summary and "followup-quote" not in summary
     assert "<details" in sec and " open" not in sec.split(">")[1] + sec.split("<summary>")[0]
     # the key facts follow the compact card directly
     assert html.index('id="followups"') < html.index('id="keyfacts"') < html.index('id="summary"')

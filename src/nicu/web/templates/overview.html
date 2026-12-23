@@ -17,7 +17,7 @@
     <p class="banner-count">{{ vm.followup_count }} item{{ "" if vm.followup_count == 1 else "s" }} to follow up on</p>
     {% endif %}
   {% elif any_data %}
-  <p>Nothing flagged. The care team is the authority.</p>
+  <p>Nothing flagged in the notes.</p>
   {% else %}
   <p>No follow-up items read yet.</p>
   {% endif %}
@@ -33,9 +33,8 @@
 <section class="section pair" aria-labelledby="h-pair">
   <h2 id="h-pair">Weight, both twins</h2>
   <figure class="chart chart-pair">
-    <figcaption class="muted">Weight in grams by day since birth. Each twin is drawn on the same scale.</figcaption>
+    <figcaption class="muted">Weight in grams by day since birth.</figcaption>
     {{ paired_line_chart(vm.pair)|safe }}
-    <p class="muted">Scale starts at {{ fmt_num(paired_scale_start(vm.pair)) }} g, not 0</p>
     <details class="explain">
       <summary>Show the weights as a table</summary>
       <table class="pair-table">

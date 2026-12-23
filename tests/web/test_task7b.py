@@ -95,7 +95,7 @@ def test_twin_with_data_keeps_reassurance(empty):
     conn, cfg = empty
     add_feeding(conn)
     t = text_of(get(conn, cfg, "/patient/twin_a").text)
-    assert "Nothing flagged. The care team is the authority." in t
+    assert "Nothing flagged in the notes." in t and "authority" not in t
     assert "Nothing has been read from the notes yet." not in t
 
 
@@ -229,7 +229,7 @@ def add_note_followup(conn):
 
 
 # 9 ------------------------------------------------------------------------------------
-def test_quote_ask_line_and_lab_link(empty):
+def test_quote_and_lab_link(empty):
     conn, cfg = empty
     add_note_followup(conn)
     add_lab(conn, "r1", "Sodium", 150, "2031-03-31T15:00:00+00:00",
@@ -237,22 +237,13 @@ def test_quote_ask_line_and_lab_link(empty):
     vm = build_detail(conn, cfg, "twin_a", NOW)
     note = next(f for f in vm.followups if f.source == "note")
     assert note.quote_text and len(note.quote_text) <= 141 and note.quote_text.endswith("…")
-    assert note.ask_text == "Ask the care team about the planned test and when it will happen."
     lab = next(f for f in vm.followups if f.source == "lab")
-    assert lab.ask_text and lab.quote_text == ""
+    assert lab.quote_text == ""
     html = get(conn, cfg, "/patient/twin_a").text
     assert "From the note:" in html and "An ultrasound is planned" in html
     assert "<blockquote" in html
     assert 'href="#tests"' in html.split('id="followups"')[1].split('id="growth"')[0]
-    assert "Ask the care team about the planned test" in html
-
-
-def test_ask_text_defined_for_every_category():
-    from nicu.derive import followups
-    from nicu.web.views import ASK_TEXT
-
-    for cat in (*followups.CATEGORY_LABELS, "lab_flag", "weight_down"):
-        assert ASK_TEXT[cat].startswith("Ask the care team")
+    assert "Ask the care team about" not in html
 
 
 # 10 -----------------------------------------------------------------------------------
@@ -265,10 +256,10 @@ def test_chart_text_size_unit_and_baseline():
     assert ">1,543 g<" in svg and ">1,190 g<" in svg
 
 
-def test_detail_states_baseline_and_thousands(db):
+def test_detail_states_latest_in_thousands_without_a_scale_footnote(db):
     conn, cfg = db
     t = text_of(get(conn, cfg, "/patient/twin_a").text)
-    assert re.search(r"Scale starts at [\d,.]+ g, not 0", t)
+    assert "Scale starts" not in t
     assert re.search(r"Latest [\d]{1,3},\d{3} g \(\d+ (lb \d+ )?oz\) on", t)
 
 

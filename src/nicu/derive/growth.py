@@ -2,7 +2,7 @@
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 from nicu.derive.timeutil import local_day
 
@@ -66,3 +66,17 @@ def growth(conn: sqlite3.Connection, key: str, tz: str, today: date) -> Growth:
         length=length[-1] if length else None,
         head=head[-1] if head else None,
     )
+
+
+def gain_g_per_kg_day(weights: list[Point]) -> float | None:
+    """Average daily gain per kg over the last week: between the newest weight and the oldest one
+    up to 7 days before it, over their mean. None when those are less than 5 days apart."""
+    if not weights:
+        return None
+    last = weights[-1]
+    end = datetime.fromisoformat(last.at)
+    for p in weights:
+        days = round((end - datetime.fromisoformat(p.at)).total_seconds() / 86400)
+        if days <= 7:
+            return (last.value - p.value) / ((last.value + p.value) / 2000) / days if days >= 5 else None
+    return None

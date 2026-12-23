@@ -108,7 +108,6 @@ def test_paired_chart_labels_never_overlap_and_scale_is_shared():
     svg = charts.paired_line_chart(close)
     ys = sorted(float(y) for y in re.findall(r'class="pair-label" x="[\d.]+" y="([\d.]+)"', svg))
     assert ys[1] - ys[0] >= 30
-    assert charts.paired_scale_start(twin_series()) == 1100.0
     rows = charts.paired_rows(twin_series())
     assert rows[0] == (0, [1156.0, 1190.0]) and len(rows) == 4
     assert "No data" in charts.paired_line_chart([])
@@ -118,7 +117,7 @@ def test_overview_has_paired_chart_note_and_table(db_full):  # noqa: F811
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert 'class="chart chart-pair"' in html and html.count("pair-line") >= 2
-    assert re.search(r"Scale starts at [\d,]+ g, not 0", html)
+    assert "Scale starts" not in html
     assert '<table class="pair-table">' in html and 'scope="col"' in html
     assert "ahead" not in html.lower() and "behind" not in html.lower() and "percentile" not in html.lower()
     # the shared chart does not sit inside any swapped region

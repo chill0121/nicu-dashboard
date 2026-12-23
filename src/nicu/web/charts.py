@@ -5,7 +5,7 @@ Non-finite values are dropped; empty input never raises.
 """
 
 import math
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 
 from nicu.web.units import fmt_lb_oz
@@ -103,9 +103,22 @@ def sparkline(values: list[float], *, width: int = 120, height: int = 28) -> str
     return _svg(width, height, label, body)
 
 
+_STEPS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000)
+
+
+def _ticks(lo: float, hi: float, steps: tuple = _STEPS) -> list[float]:
+    """Round axis values that enclose lo to hi, at most five."""
+    step = next((s for s in steps if math.ceil(hi / s) - math.floor(lo / s) <= 4), steps[-1])
+    a, b = math.floor(lo / step), math.ceil(hi / step)
+    return [k * step for k in range(a, max(b, a + 1) + 1)]
+
+
 def line_chart(
-    points: list[tuple[date, float]], *, unit: str, width: int = 320, height: int = 150
+    points: list[tuple[date, float]], *, unit: str, width: int = 320, height: int = 150,
+    bands: list[tuple[date, float, float, float]] = (),
 ) -> str:
+    """Values by date. `bands` (day, 10th, 50th, 90th percentile) draws a growth standard behind
+    them, named at its right edge; the chart is then taller, with round axis values."""
     pts = sorted((d, float(v)) for d, v in points if math.isfinite(v))
     if not pts:
         body = (
@@ -114,17 +127,52 @@ def line_chart(
         )
         return _svg(width, height, "No data", body)
     left, right, top, bottom = 70, 8, 10, 26
+    if bands:
+        right, height = 42, 220
     axis_y = height - bottom  # the x axis; data sits clear of both axes
     vals = [v for _, v in pts]
-    xs = _xs(len(pts), left + 10, width - right - 4)
-    ys = _scale(vals, top + 4, axis_y - 10)
-    u = escape(unit)
     first, last = pts[0], pts[-1]
+    px0, px1, days = left + 10, width - right - 4, (last[0] - first[0]).days
+
+    def X(d: date) -> float:
+        return px0 + (d - first[0]).days / days * (px1 - px0) if days else (px0 + px1) / 2
+
+    ticks = sorted({min(vals), max(vals)})
+    if bands:
+        ticks = _ticks(min(*vals, *(b[1] for b in bands)), max(*vals, *(b[3] for b in bands)))
+    lo, hi = ticks[0], ticks[-1]
+
+    def Y(v: float) -> float:
+        if hi == lo:
+            return (top + 4 + axis_y - 10) / 2
+        return axis_y - 10 - (v - lo) / (hi - lo) * (axis_y - 10 - (top + 4))
+
+    xs, ys = [X(d) for d, _ in pts], [Y(v) for v in vals]
+    u = escape(unit)
     label = (
         f"Line chart: first {_fmt(first[1])} {unit}{_lboz(first[1], unit)} on {first[0].isoformat()}, "
         f"last {_fmt(last[1])} {unit}{_lboz(last[1], unit)} on {last[0].isoformat()}, "
         f"{len(pts)} point{'s' if len(pts) != 1 else ''}"
     )
+    back = ""
+    if bands:
+        near = min(bands, key=lambda b: abs((b[0] - last[0]).days))
+        label += (
+            f". Growth standard on {near[0].isoformat()}: 10th to 90th percentile "
+            f"{_fmt(round(near[1], 1))} to {_fmt(round(near[3], 1))} {unit}, middle {_fmt(round(near[2], 1))} {unit}"
+        )
+        if len(bands) > 1:
+            bx = [X(b[0]) for b in bands]
+            up = _points(bx, [Y(b[3]) for b in bands])
+            down = _points(bx[::-1], [Y(b[1]) for b in bands][::-1])
+            mid = _points(bx, [Y(b[2]) for b in bands])
+            back = f'<polygon class="band" points="{up} {down}"/><polyline class="band-mid" points="{mid}"/>'
+            end = bands[-1]
+            back += "".join(
+                f'<text class="axis" x="{bx[-1] + 7:.1f}" y="{Y(v) + 4:.1f}" font-size="13" '
+                f'fill="currentColor">{name}</text>'
+                for name, v in (("90th", end[3]), ("50th", end[2]), ("10th", end[1]))
+            )
     dots = "".join(
         f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="currentColor">'
         f"<title>{d.isoformat()}: {_fmt(v)} {u}{_lboz(v, unit)}</title></circle>"
@@ -136,24 +184,81 @@ def line_chart(
         if len(pts) > 1
         else ""
     )
-    y_hi, y_lo = min(ys), max(ys)
-    ylab = (
-        f'<text class="axis" x="{left - 9}" y="{y_hi + 5:.1f}" text-anchor="end" font-size="{_TICK}" '
-        f'fill="currentColor">{escape(fmt_num(max(vals)))} {u}</text>'
+    ylab = "".join(
+        f'<text class="axis" x="{left - 9}" y="{Y(t) + 5:.1f}" text-anchor="end" font-size="{_TICK}" '
+        f'fill="currentColor">{escape(fmt_num(t))} {u}</text>'
+        for t in reversed(ticks)
     )
-    if y_lo != y_hi:
-        ylab += (
-            f'<text class="axis" x="{left - 9}" y="{y_lo + 5:.1f}" text-anchor="end" font-size="{_TICK}" '
-            f'fill="currentColor">{escape(fmt_num(min(vals)))} {u}</text>'
-        )
-    axes = _axes(left, width - right, top, axis_y, xs, sorted({y_hi, y_lo}), 5)
+    axes = _axes(left, width - right, top, axis_y, sorted(set(xs)), sorted({Y(t) for t in ticks}), 5)
     xlab = (
         f'<text class="axis" x="{left}" y="{height - 6}" font-size="{_TICK}" fill="currentColor">'
         f"{first[0].isoformat()}</text>"
-        f'<text class="axis" x="{width - right}" y="{height - 6}" text-anchor="end" font-size="{_TICK}" '
+        f'<text class="axis" x="{width - 8}" y="{height - 6}" text-anchor="end" font-size="{_TICK}" '
         f'fill="currentColor">{last[0].isoformat()}</text>'
     )
-    return _svg(width, height, label, axes + ylab + xlab + line + dots)
+    return _svg(width, height, label, back + axes + ylab + xlab + line + dots)
+
+
+def glucose_chart(
+    readings: list[tuple[date, float, float, str, str]], changes: list[tuple[date, str]],
+    ref: tuple[float | None, float | None], *, start: date | None = None, end: date | None = None,
+) -> str:
+    """Blood sugar over time. Readings are (day, hour of the day, value, "low"/"high"/"", title);
+    changes are (day, text) and become numbered lines, explained under the chart. Low readings are
+    downward triangles and high ones upward, so the mark differs by shape and not only by colour.
+    """
+    pts = [r for r in readings if math.isfinite(r[2])]
+    w, h, left, right, top, bottom = 350, 230, 40, 10, 30, 28
+    if not pts or start is None or end is None:
+        return _svg(w, h, "No data", f'<text class="axis" x="{w / 2}" y="{h / 2}" text-anchor="middle" '
+                    'font-size="14" fill="currentColor">No data</text>')
+    x0, x1, axis_y = left, w - right, h - bottom
+    span = max((end - start).days + 1, 1)
+
+    def X(d: date, hour: float = 0) -> float:
+        return x0 + 8 + ((d - start).days + hour / 24) / span * (x1 - x0 - 16)
+
+    vals = [r[2] for r in pts]
+    ticks = _ticks(min(*vals, *(v for v in ref if v is not None), vals[0]),
+                   max(*vals, *(v for v in ref if v is not None), vals[0]), (10, 20, 50, 100, 200))
+    lo, hi = ticks[0], ticks[-1]
+
+    def Y(v: float) -> float:
+        return axis_y - 6 - (v - lo) / (hi - lo) * (axis_y - 6 - (top + 6))
+
+    parts = []
+    if None not in ref:
+        parts.append(f'<rect class="band" x="{x0}" y="{Y(ref[1]):.1f}" width="{x1 - x0}" '
+                     f'height="{Y(ref[0]) - Y(ref[1]):.1f}"/>')
+    step = max(1, math.ceil(span / 4))
+    days = [start + timedelta(days=i) for i in range(0, span, step)]
+    parts.append(_axes(x0, x1, top, axis_y, [X(d, 12) for d in days], [Y(t) for t in ticks], 5))
+    parts += [f'<text class="axis" x="{x0 - 9}" y="{Y(t) + 5:.1f}" text-anchor="end" font-size="14" '
+              f'fill="currentColor">{fmt_num(t)}</text>' for t in ticks]
+    parts += [f'<text class="axis" x="{X(d, 12):.1f}" y="{h - 7}" text-anchor="middle" font-size="14" '
+              f'fill="currentColor">{d:%b} {d.day}</text>' for d in days]
+    for n, (d, text) in enumerate(changes, 1):
+        x = X(d, 12)
+        parts.append(
+            f'<g class="feed-change"><title>{escape(text)}</title>'
+            f'<line x1="{x:.1f}" y1="{top - 8}" x2="{x:.1f}" y2="{axis_y}"/>'
+            f'<circle cx="{x:.1f}" cy="{top - 18}" r="10"/>'
+            f'<text x="{x:.1f}" y="{top - 13}" text-anchor="middle" font-size="14" font-weight="700">{n}</text></g>')
+    xy = [(X(d, hour), Y(v)) for d, hour, v, _, _ in pts]
+    if len(xy) > 1:
+        parts.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in xy)}" fill="none" '
+                     'stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" opacity="0.55"/>')
+    for (x, y), (_, _, _, kind, title) in zip(xy, pts, strict=True):
+        tip = f"<title>{escape(title)}</title>"
+        if kind:
+            s = 1 if kind == "low" else -1
+            tri = f"{x - 6:.1f},{y - 4.5 * s:.1f} {x + 6:.1f},{y - 4.5 * s:.1f} {x:.1f},{y + 6 * s:.1f}"
+            parts.append(f'<polygon class="glucose-mark is-{kind}" points="{tri}">{tip}</polygon>')
+        else:
+            parts.append(f'<circle class="glucose-mark" cx="{x:.1f}" cy="{y:.1f}" r="4" fill="currentColor">{tip}</circle>')
+    label = (f"Blood sugar in mg/dL, {len(pts)} reading{'s' if len(pts) != 1 else ''}, lowest {fmt_num(min(vals))}, "
+             f"highest {fmt_num(max(vals))}, latest {pts[-1][4]}. The table lists every reading.")
+    return _svg(w, h, label, "".join(parts))
 
 
 def idfs_strip(
@@ -397,12 +502,6 @@ def _marker(slot: int, x: float, y: float, tip: str) -> str:
         return f'<polygon class="pair-mark" points="{pts}" fill="currentColor">{t}</polygon>'
     pts = f"{x:.1f},{y - 6:.1f} {x + 5:.1f},{y:.1f} {x:.1f},{y + 6:.1f} {x - 5:.1f},{y:.1f}"
     return f'<polygon class="pair-mark" points="{pts}" fill="currentColor">{t}</polygon>'
-
-
-def paired_scale_start(series) -> float:
-    """The lowest value on the shared y axis (the 'Scale starts at ... not 0' line)."""
-    vals = [v for s in series for _, v in s.points if math.isfinite(v)]
-    return _nice_axis(min(vals), max(vals))[0] if vals else 0.0
 
 
 def paired_rows(series) -> list[tuple[int, list[float | None]]]:

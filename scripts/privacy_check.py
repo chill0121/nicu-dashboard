@@ -20,7 +20,8 @@ DEFAULT_CONFIG = Path.home() / "Library/Application Support/nicu-dashboard/confi
 # (README) because they appear in probe output that is shared.
 PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir", "client_auth", "key", "tls_cert", "tls_key",
                "timezone", "ai", "model", "max_notes_per_run", "max_usd_per_run", "max_workers",
-               "role"}  # role is an enum ("parent"/"family"): a common word, not a secret
+               "role",  # an enum ("parent"/"family"): a common word, not a secret
+               "sex"}  # an enum ("male"/"female"): the growth standard code needs both words
 EMAIL_ALLOW = {"example.com", "example.org", "users.noreply.github.com", "anthropic.com"}
 EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 ADDRESS_RE = re.compile(
@@ -102,7 +103,7 @@ def config_values(paths: list[Path], example: Path | None = None) -> dict[str, s
 
 
 # Purely alphabetic values (a name: letters, with single spaces, hyphens or apostrophes between
-# words) are matched as whole words, so "Ashe" does not flag "washed". Everything else (emails,
+# words) are matched as whole words, so "Rosa" does not flag "prosaic". Everything else (emails,
 # domains, addresses, ids, dates, coordinates) keeps substring matching.
 NAME_RE = re.compile(r"[^\W\d_]+(?:[ '\u2019-][^\W\d_]+)*")
 

@@ -4,7 +4,6 @@ scale and ask line, grouped dates, visitor entries, quiet brady row, two-line na
 main. Synthetic data only."""
 
 import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import jinja2
@@ -63,24 +62,17 @@ def test_top_safe_area_band_is_covered_in_the_page_colour():
 
 
 # 4. IDFS -----------------------------------------------------------------------------------------
-def test_idfs_has_scale_hint_ask_line_and_no_value_by_position(empty):
+def test_idfs_says_lower_is_better_and_has_no_value_by_position(empty):
     conn, cfg = empty
     _scores(conn, [(1, 4), (3, 2), (5, 1), (2, 3)])
     for path in ("/patient/twin_a", "/"):
         _, m = _idfs_html(conn, cfg, path)
         block = m.group(1)
-        assert "Scores as written in the notes" in block
-        assert "readiness is read on a scale of 1 to 5 and quality on 1 to 4" in block
-        assert "their height means nothing" in block
-        assert 'class="idfs-ask">Ask the care team what these scores mean and what comes next.' in block
+        assert "Lower is better: 1 is the best score." in block
+        for gone in ("as written in the notes", "height means nothing", "Ask the care team"):
+            assert gone not in block
         for fig in re.findall(r'<figure class="idfs-row">(.*?)</figure>', block, re.DOTALL):
             assert len(set(re.findall(r'<circle class="idfs-dot[^"]*" cx="[\d.]+" cy="([\d.]+)"', fig))) == 1
-
-
-def test_idfs_scale_matches_the_range_the_extractor_accepts():
-    quotes = (Path(__file__).parents[2] / "src/nicu/extract/quotes.py").read_text()
-    assert "readiness 1-5, quality 1-4" in quotes
-    assert "1 to 5" in (WEB / "templates/_macros.html").read_text()
 
 
 def test_idfs_strip_groups_dates_and_puts_times_under_the_dots():

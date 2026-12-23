@@ -30,6 +30,7 @@
     {% if vm.has_data %}
     <li><a class="subj-brady" href="#brady">Brady</a></li>
     <li><a class="subj-feeds" href="#feeds">Feeds</a></li>
+    {% if vm.glucose %}<li><a class="subj-labs" href="#glucose">Blood sugar</a></li>{% endif %}
     <li><a class="subj-labs" href="#tests">Labs</a></li>
     {% endif %}
     <li><a class="subj-notes" href="#notes">Notes</a></li>
@@ -62,7 +63,6 @@
         {%- if s.trend %} <span class="step-sub">by day: {% for v in s.trend %}{{ fmt_num(v) }}{{ ", " if not loop.last else "%" }}{% endfor %}</span>{% endif %}</dd></div>
     {% endfor %}
   </dl>
-  <p class="muted">What the notes last said. The care team decides when it is time to go home.</p>
 </section>
 {% endif %}
 
@@ -75,17 +75,33 @@
   {% endif %}
   {% if g.latest_lboz %}<p class="lboz-line">{{ m.lboz(g.latest_lboz, g.latest_lboz_words) }}</p>{% endif %}
   {% if g.change_text != "not stated" %}<p class="muted">{{ g.change_text }}</p>{% endif %}
+  {% if g.gain_text %}<p class="muted">{{ g.gain_text }}</p>{% endif %}
   {% if g.length_head_text != "not stated" %}<p>{{ g.length_head_text }}{% if g.tags.length_head %} <span class="tag">{{ g.tags.length_head }}</span>{% endif %}</p>{% endif %}
   {% if no_charts %}
   <p class="muted">No measurements yet</p>
   {% else %}
+  {% set pc = g.percentiles %}{% if pc %}
+  <table class="pair-table percentiles">
+    <caption>Percentiles{% if pc.when %}, measured {{ pc.when }}{% endif %}</caption>
+    <thead><tr><td></td>{% if pc.chart %}<th scope="col" class="is-main">{{ pc.chart }} <span class="step-sub">used by the NICU</span></th>{% endif %}{% if pc.calculated %}<th scope="col">INTERGROWTH-21st <span class="step-sub">calculated here</span></th>{% endif %}</tr></thead>
+    <tbody>{% for name, theirs, ours in pc.rows %}
+      <tr><th scope="row">{{ name }}</th>{% if pc.chart %}<td class="is-main">{{ theirs }}</td>{% endif %}{% if pc.calculated %}<td>{{ ours }}</td>{% endif %}</tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if pc.weekly %}<p>Weight on Fenton by week, oldest first: {{ pc.weekly|join(", ") }}</p>{% endif %}
+  <details class="explain how-to"><summary>What do these mean?</summary>
+    <p class="muted">A percentile compares a baby with others of the same corrected age. The 90th means larger than about 90 of 100 babies.</p>
+    {% if pc.chart %}<p class="muted"><strong>Fenton</strong> is built mostly from the size of babies at birth at each week of pregnancy, so it asks: is this baby the size expected if still in the womb?</p>{% endif %}
+    {% if pc.calculated %}<p class="muted"><strong>INTERGROWTH-21st</strong> followed healthy preterm babies after birth, so it asks: is this baby growing like other healthy preterm babies? They tend to grow more slowly than in the womb at first, so the same baby often ranks higher here (Villar and others, Lancet Global Health 2015).</p>{% endif %}
+  </details>
+  {% endif %}
+  {% if g.babies %}<p class="muted">Shaded on the charts: 10th to 90th percentile for preterm {{ g.babies }} on INTERGROWTH-21st. The dashed line is the 50th.</p>{% endif %}
   <div class="charts">
-    {% for title, pts, unit in (("Weight", g.weight, "g"), ("Length", g.length, "cm"), ("Head circumference", g.head, "cm")) %}
+    {% for title, pts, unit, bands in (("Weight", g.weight, "g", g.bands.weight), ("Length", g.length, "cm", g.bands.length), ("Head circumference", g.head, "cm", g.bands.head)) %}
     <figure class="chart">
       <figcaption>{{ title }} ({{ unit }})</figcaption>
-      {{ line_chart(pts, unit=unit)|safe }}
+      {{ line_chart(pts, unit=unit, bands=bands or [])|safe }}
       <p class="muted">{% if pts %}Latest {{ fmt_num(pts[-1][1]) }} {{ unit }}{% if unit == "g" and lboz_text(pts[-1][1]) %} ({{ lboz_text(pts[-1][1]) }}){% endif %} on {{ pts[-1][0].isoformat() }}{% else %}not stated{% endif %}</p>
-      {% if pts %}{% set lo = pts|map(attribute=1)|min %}{% if lo != (pts|map(attribute=1)|max) %}<p class="muted">Scale starts at {{ fmt_num(lo) }} {{ unit }}, not 0</p>{% endif %}{% endif %}
     </figure>
     {% endfor %}
   </div>
@@ -117,6 +133,33 @@
   </dl>
   {% else %}<p class="muted">Nothing stated in the notes yet</p>{% endif %}
 </section>
+
+{% if vm.glucose %}{% set b = vm.glucose %}
+<section id="glucose" class="panel subj-labs" aria-labelledby="h-glucose">
+  <h2 id="h-glucose">Blood sugar <span class="tag">from labs</span></h2>
+  <p><strong class="glucose-now">{{ b.latest_text }}</strong>{% if b.latest_flag %} <span class="tag flag">{{ b.latest_flag }}</span>{% endif %} <span class="muted">{{ b.when_text }}</span></p>
+  <p>{{ b.count_text }}.</p>
+  {% if b.chart %}
+  <figure class="chart chart-pair">
+    <figcaption class="muted">Blood sugar (glucose) in mg/dL. Triangles were flagged by the lab.</figcaption>
+    {{ glucose_chart(b.chart, b.changes, b.ref, start=b.start, end=b.end)|safe }}
+    {% if b.changes %}<ol class="plain feed-changes">{% for d, text in b.changes %}
+      <li><span class="change-no" aria-hidden="true">{{ loop.index }}</span> <span>{{ d.strftime("%b") }} {{ d.day }}: {{ text }}</span></li>{% endfor %}
+    </ol>{% endif %}
+  </figure>
+  {% endif %}
+  {% if b.range_text %}<p class="muted">Shaded: normal range, {{ b.range_text }}.</p>{% endif %}
+  <details class="explain"><summary>Show every reading as a table</summary>
+    <table class="pair-table">
+      <caption class="sr-only">Blood sugar readings, newest first</caption>
+      <thead><tr><th scope="col">When</th><th scope="col">Reading</th><th scope="col">Lab flag</th></tr></thead>
+      <tbody>{% for when, value, flag in b.table %}
+        <tr><th scope="row">{{ when }}</th><td>{{ value }}</td><td>{{ flag or "none" }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>
+{% endif %}
 
 <section id="tests" class="panel subj-labs" aria-labelledby="h-tests">
   <h2 id="h-tests">Test results</h2>

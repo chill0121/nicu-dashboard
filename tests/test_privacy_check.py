@@ -229,3 +229,9 @@ def test_web_users_labels_hide_emails_and_roles_are_not_secrets(tmp_path):
     leak = {"docs/x.md": "contact zz.person@example.com"}
     found = pc.find_violations(leak, values)
     assert found and all("example.com" not in v.kind for v in found)
+
+
+def test_sex_is_an_ordinary_word_but_the_rest_of_the_patient_stays_private(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[[patients]]\nkey = "twin_a"\nlabel = "Zebulon"\nbirth_date = 2031-02-03\nsex = "male"\n')
+    assert set(pc.config_values([cfg])) == {"Zebulon", "2031-02-03"}
