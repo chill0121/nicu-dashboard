@@ -1,12 +1,14 @@
-{% set open_items = vm.followups|rejectattr("reviewed")|list %}
+{% set open_items = vm.followups|rejectattr("reviewed")|rejectattr("later")|list %}
+{% set later_items = vm.followups|rejectattr("reviewed")|selectattr("later")|list %}
 {% macro fu_list() %}
   <ul class="plain">
     {% for f in vm.followups %}
-    <li class="followup{% if f.reviewed %} followup-reviewed{% endif %}" id="followup-{{ loop.index }}">
+    {% if later_items and f.dedupe_key == later_items[0].dedupe_key %}<li class="followup-group"><h3>Later</h3></li>{% endif %}
+    <li class="followup{% if f.reviewed %} followup-reviewed{% elif f.later %} followup-later{% endif %}" id="followup-{{ loop.index }}">
       {% if f.reviewed %}
       <p class="followup-main">{{ f.label }} - <span class="status-text">Reviewed by {{ f.reviewed_by_text or "someone" }}{% if f.reviewed_at_text %}, {{ f.reviewed_at_text }}{% endif %}</span> <span class="tag">{{ f.source_text }}</span></p>
       {% else %}
-      <p class="followup-main"><span aria-hidden="true">&#9888;</span> <span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></p>
+      <p class="followup-main">{% if not f.later %}<span aria-hidden="true">&#9888;</span> {% endif %}<span class="sr-only">Follow-up: </span>{{ f.label }} <span class="tag">{{ f.source_text }}</span></p>
       {% endif %}
       {% if f.due_text %}<p class="followup-due"><strong>Date: {{ f.due_text }}</strong></p>{% endif %}
       {% if (not f.reviewed or f.due_text) and f.quote_available and f.quote_text %}
@@ -30,8 +32,8 @@
   <details class="fu-fold{% if open_items %} is-open-items{% endif %}"{% if fu_open %} open{% endif %}>
     <summary>
       <span class="fu-main">
-        <h2 id="h-followups">{% if open_items %}<span aria-hidden="true">&#9888;</span> {{ open_items|length }} to follow up on{% else %}Follow-ups reviewed{% endif %}</h2>
-        <span class="fu-first">{% if open_items %}{{ open_items[0].label }}{% if open_items|length > 1 %} <span class="fu-more">+{{ open_items|length - 1 }} more</span>{% endif %}{% else %}{{ vm.followups|length }} item{{ "" if vm.followups|length == 1 else "s" }}, all reviewed{% endif %}</span>
+        <h2 id="h-followups">{% if open_items %}<span aria-hidden="true">&#9888;</span> {{ open_items|length }} to follow up on{% elif later_items %}Nothing due soon{% else %}Follow-ups reviewed{% endif %}</h2>
+        <span class="fu-first">{% if open_items %}{{ open_items[0].label }}{% if open_items|length > 1 %} <span class="fu-more">+{{ open_items|length - 1 }} more</span>{% endif %}{% elif later_items %}{{ later_items|length }} later date{{ "" if later_items|length == 1 else "s" }}: {{ later_items[0].label }}, {{ later_items[0].due_text }}{% else %}{{ vm.followups|length }} item{{ "" if vm.followups|length == 1 else "s" }}, all reviewed{% endif %}</span>
       </span>
       <span class="fu-action"><span class="fu-show">Review</span><span class="fu-hide">Hide</span></span>
     </summary>

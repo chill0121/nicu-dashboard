@@ -15,7 +15,7 @@ through parse_facts and guarded again against the current notes.text; items whos
 or values are no longer in the text are skipped and counted as stale_quote_skipped.
 
 Tables: feeds holds observed feeds only; a feeding order goes to feeding_orders (shown
-as "ordered"), the 24 h intake table to intakes, IDFS scores to idfs_scores, and every
+as "ordered"), the 24 h intake table to intakes (read by code when the AI skipped it), IDFS scores to idfs_scores, and every
 note gets one brady_status row (events / none_reported / not_mentioned).
 
 Every row takes `at` from notes.written_at. measurements.at is NOT NULL, so a note
@@ -28,7 +28,7 @@ Privacy: nothing here prints or logs; the returned dict holds counts only.
 import html
 import sqlite3
 
-from nicu.extract.quotes import apply_guard
+from nicu.extract.quotes import apply_guard, day_total_intake
 from nicu.extract.schema import InvalidFacts, NoteFacts, parse_facts
 from nicu.store.db import FACT_DERIVED
 
@@ -145,6 +145,8 @@ def rebuild_fact_tables(conn: sqlite3.Connection, patient_key: str) -> dict[str,
         facts, drops = apply_guard(facts, text if isinstance(text, str) else "")
         stale += sum(drops.values())
         rows = _rows(doc_id, at, facts)
+        if not rows["intakes"] and (day := day_total_intake(text if isinstance(text, str) else "")):
+            rows["intakes"].append((doc_id, at, *day))
         if at is None:
             skipped += len(rows["measurements"])
             rows["measurements"] = []

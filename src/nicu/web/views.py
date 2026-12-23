@@ -68,6 +68,7 @@ class FollowUpVM:
     source: str = ""  # lab, note or computed
     quote_text: str = field(default="", repr=False)  # first QUOTE_CHARS of the note quote
     reviewed_at_text: str = ""
+    later: bool = False  # dated more than LATER_DAYS away: listed apart, never an alert
     due_text: str = ""  # "Dec 28" or "week of Dec 28" when the quote names an upcoming date
 
 
@@ -102,7 +103,8 @@ class TwinCardVM:
     visits: list[tuple[str, str]]
     new_results_text: str
     notable_text: str = field(repr=False)  # the note's own words: never in a log
-    followups: list[FollowUpVM] = field(default_factory=list)
+    followups: list[FollowUpVM] = field(default_factory=list)  # open, without far-off dates
+    later_followups: int = 0
     tags: dict[str, str] = field(default_factory=dict)
     # Task 6b, additive:
     has_data: bool = True  # False: nothing at all was read from the notes or flowsheet
@@ -904,6 +906,13 @@ def _quote_text(quote: str | None) -> str:
     return flat[:QUOTE_CHARS].rstrip() + "\u2026"
 
 
+LATER_DAYS = 14
+
+
+def _is_later(i: followups.FollowUp, today: date) -> bool:
+    return i.due is not None and (i.due.day - today).days > LATER_DAYS
+
+
 def _due_text(due, today: date) -> str:
     if due is None or due.last_day < today:
         return ""
@@ -927,6 +936,7 @@ def _followup_vm(
         quote_text=_quote_text(i.quote) if i.source == "note" else "",
         reviewed_at_text=fmt_ago(reviewed_at, now, tz) if reviewed_at and now else "",
         due_text=_due_text(i.due, local_today(now, tz)) if now else "",
+        later=bool(now) and _is_later(i, local_today(now, tz)),
     )
 
 
@@ -955,6 +965,8 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         for i in followups.visible(followups.compute(conn, p.key, tz, now), now)
         if not i.reviewed
     ]
+    later = [i for i in open_items if _is_later(i, today)]
+    open_items = [i for i in open_items if i not in later]
     tags = {
         "weight_text": _note_tag(g.latest),
         "weight_change_text": _note_tag(g.latest) if g.change_g is not None else "",
@@ -1006,6 +1018,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         new_results_text=new_results,
         notable_text=notable_text,
         followups=[_followup_vm(i, tz, now) for i in open_items],
+        later_followups=len(later),
         tags=tags,
         has_data=has_data,
         nothing_stated=nothing_stated,
@@ -1399,12 +1412,12 @@ def build_detail(
     series = {name: [(local_day(x.at, tz), x.value) for x in pts] for name, pts in points.items()}
     gain = gain_g_per_kg_day(points["weight"])
     bands = _growth_bands(p, series)
-    fvms = sorted((_followup_vm(i, tz, now) for i in items), key=lambda f: f.reviewed)  # open first
+    fvms = sorted((_followup_vm(i, tz, now) for i in items), key=lambda f: (f.reviewed, f.later))  # open first
     return DetailVM(
         header=HeaderVM(key, p.label, age_text, stay_text, *_day_corrected(p, today)),
         has_data=card.has_data,
         followups=fvms,
-        unreviewed_followups=sum(1 for f in fvms if not f.reviewed),
+        unreviewed_followups=sum(1 for f in fvms if not f.reviewed and not f.later),
         growth=GrowthVM(
             **series,
             latest_text=weight_text,

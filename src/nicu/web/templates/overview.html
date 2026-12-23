@@ -17,7 +17,7 @@
     <p class="banner-count">{{ vm.followup_count }} item{{ "" if vm.followup_count == 1 else "s" }} to follow up on</p>
     {% endif %}
   {% elif any_data %}
-  <p>Nothing flagged in the notes.</p>
+  <p>{% if vm.cards|selectattr("later_followups")|list %}Nothing to follow up on right now.{% else %}Nothing flagged in the notes.{% endif %}</p>
   {% else %}
   <p>No follow-up items read yet.</p>
   {% endif %}

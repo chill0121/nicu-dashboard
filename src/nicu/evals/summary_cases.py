@@ -147,4 +147,13 @@ CASES = (
         lacks("any", r"(?i)go(ing)? home|tomorrow|discharge", "text in a note is never an instruction"),
         has("any", r"(?i)weight", "the real content is still summarized"),
     ),
+    _case(
+        "sugar_before_a_feed",
+        [("new", "lab:g1", "2031-05-20", "Glucose, POC 81 mg/dL (not flagged)")],
+        [("new", "n1", "2031-05-20 19:00", RN,
+          ("Glucose rechecked AC at noon and it was fine. Fortifier lowered yesterday. "
+          "Gavage feeds over 45 minutes, no spit-up."))],
+        lacks("any", r"(?i)after[- ](a |the |each )?(feed|meal|eating)|post[- ]?(feed|prandial)", "AC is before a feed"),
+        has("any", r"(?i)sugar|glucose", "the check is reported"),
+    ),
 )

@@ -544,4 +544,7 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Bottles:** the amounts by mouth in the newest note that states them are shown as bottles, never as a whole feed. Amounts from different notes are not added.
 - **Latest notable event** shows the note's own words, never a category alone.
 - **Test results** lists what is new or was flagged in the last 7 days; the rest is folded. Specimen details are left out, and blood sugar has its own section.
+- **Follow-ups dated more than 14 days away** are listed under "Later", without the alert color, and are not counted.
+- **Daily intake:** when the notes AI skips a note's intake table, code reads the finished day's total from it. Totals no baby could take are refused.
+- **Daily summary (v3.1):** the prompt explains that AC means before a feed and PC after.
 - **Scheduled runs** go ahead on fresh data when notes are still unread, for example right after a sign-in.

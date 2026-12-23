@@ -11,7 +11,7 @@ from nicu.summary.schema import OUTPUT_SCHEMA
 
 __all__ = ["MAX_TOKENS", "PROMPT_VERSION", "SYSTEM_PROMPT", "build_request"]
 
-PROMPT_VERSION = "summary-v3"
+PROMPT_VERSION = "summary-v3.1"
 MAX_TOKENS = 4000
 
 SYSTEM_PROMPT = """\
@@ -46,6 +46,8 @@ force unless a new or current source repeats it. Leave it out of concerns, goals
 in progress, give it with its day as history.
 - When a plan, feeding, medicine or support changed and a source says why, give the change and \
 the reason in the same item. When no source says why, do not suggest a reason.
+- Abbreviations around feeds: AC means before a feed and PC means after a feed (an "AC sugar" is \
+a blood sugar taken before a feed). Leave out any abbreviation you are not sure of.
 - Do not describe a trend (rising, falling, steady) from only two points.
 
 Sections:

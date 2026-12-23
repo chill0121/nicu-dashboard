@@ -622,6 +622,52 @@ def _day_total_cell(quote_n: str, lines: list | None) -> tuple[float, float] | N
     return None
 
 
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in line.split("|")]
+
+
+def day_total_intake(text: str) -> tuple[float, float | None, str] | None:
+    """(mL, mL/kg or None, table row) for the finished day of a note's intake table, read by code.
+
+    For notes whose table the notes AI skipped. The row is the intake "Shift Total", above
+    OUTPUT, and the total is the one under the first "24 Hour Total" heading, with the same rules
+    as _day_total_cell. A total no baby could take (a charting slip) is refused by its mL/kg; a
+    table without mL/kg needs its own weight row for that check."""
+    lines = (text or "").split("\n")
+    norms = [normalize(line) for line in lines]
+    for i, line in enumerate(norms):
+        cols = _cells(line)
+        if cols[0] != "shift" or "24 hour total" not in cols:
+            continue
+        at = cols.index("24 hour total")
+        table = []
+        for j in range(i + 1, min(i + 1 + 2 * TOTAL_HEADING_LINES, len(lines))):
+            table.append((j, _cells(norms[j])))
+        out = next((n for n, (_, c) in enumerate(table) if c[0] == "output"), len(table))
+        row = next(((j, c) for j, c in table[:out] if c[0].startswith("shift total")), None)
+        if row is None or len(row[1]) != len(cols):
+            continue
+        if cols.count("24 hour total") == 1 and not row[1][at - 1]:
+            continue  # the only day is unfinished
+        cell = row[1][at]
+        if m := _CELL_PAIR.match(cell):
+            total, per_kg = float(m.group(1)), float(m.group(2))
+            check = per_kg
+        elif re.fullmatch(r"\d+(?:\.\d+)?", cell):
+            total, per_kg = float(cell), None
+            weight = next((c[at] for _, c in table if c[0].startswith("weight (kg)") and len(c) == len(cols)), "")
+            if not re.fullmatch(r"\d+(?:\.\d+)?", weight) or float(weight) <= 0:
+                continue
+            check = total / float(weight)
+        else:
+            continue
+        low, high = RANGES["total_ml_24h"]
+        low_kg, high_kg = RANGES["ml_per_kg_24h"]
+        if low <= total <= high and low_kg <= check <= high_kg:
+            return total, per_kg, lines[row[0]].strip()
+    return None
+
+
 def _intake_reason(item, quote_n: str, lines: list | None) -> str | None:
     """The quote lies on one line of the note (a row), so it can never stitch two rows
     together, and the values are either the "A(B)" pair right after a "24 Hour Total"

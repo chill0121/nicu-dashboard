@@ -140,7 +140,7 @@ def test_path_home_facts_reach_the_timeline_as_changes(conn):
 
 def test_prompt_rules():
     t = " ".join(SYSTEM_PROMPT.split())
-    assert PROMPT_VERSION == "summary-v3"
+    assert PROMPT_VERSION == "summary-v3.1"
     for phrase in ("whats_new", "status new", "why", "repeated from earlier", "still in force",
                    "discharge", "empty list"):
         assert phrase in t

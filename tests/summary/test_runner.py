@@ -66,7 +66,7 @@ def test_ok_stores_guarded_facts_only(conn):
     got = store.latest(conn, KEY)
     assert [i.text for i in got.facts.progress] == ["Weight 1,250 g."]
     assert got.through_note_at == "2026-12-10T16:00:00+00:00"
-    assert got.row.prompt_version == "summary-v3" and got.attempts == 1
+    assert got.row.prompt_version == "summary-v3.1" and got.attempts == 1
     assert "52" not in conn.execute("SELECT summary_json FROM summaries").fetchone()[0]
 
 
