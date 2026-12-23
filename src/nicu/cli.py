@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from nicu.ai.client import error_kind
-from nicu.config import DEFAULT_DATA_DIR, Config, ConfigError, load_config
+from nicu.config import DEFAULT_DATA_DIR, AiConfig, Config, ConfigError, load_config
 from nicu.extract.reguard import reguard
 from nicu.extract.runner import STATUSES, ExtractionStats
 from nicu.fhir.client_auth import SigningKeyStore, generate_signing_key, jwks_document
@@ -77,7 +77,7 @@ def _parser() -> argparse.ArgumentParser:
         "eval-extract", help="score note extraction on invented notes (never the real data)"
     )
     ev.add_argument("--yes", action="store_true", help="make the paid calls (default: estimate)")
-    ev.add_argument("--model", default=notes.MODEL)
+    ev.add_argument("--model", default=AiConfig().model)
     ev.add_argument("--runs", type=int, default=1, choices=range(1, 6), metavar="1-5")
     ev.add_argument("--max-usd", type=float, default=1.0)
     ev.add_argument("--rescore", type=Path, default=None, help="score a saved answers file, free")
@@ -931,11 +931,16 @@ def _cmd_eval_extract(args) -> int:
         print(extract_run.format_report(saved, CASES, show_holdout=args.show_holdout))
         return 0
     print(f"calls: {len(CASES) * args.runs} ({len(CASES)} invented notes)")
-    print(f"estimated cost: ${extract_run.estimate(CASES, args.model, args.runs):.2f}, "
+    estimate = extract_run.estimate(CASES, args.model, args.runs)
+    print(f"model: {args.model}")
+    print(f"estimated cost: ${estimate:.2f}, "
           f"never more than ${args.max_usd:.2f}")
     if not args.yes:
         print("Re-run with --yes to send them.")
         return 0
+    if estimate > args.max_usd:
+        print("The estimate is above the cap, so the score could be partial. Raise --max-usd.")
+        return 2
     try:
         key = notes.resolve_api_key()
     except Exception as exc:  # noqa: BLE001 - class name only

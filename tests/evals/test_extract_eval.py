@@ -6,6 +6,7 @@ import pytest
 from notes_fakes import FakeClient, response
 
 from nicu import cli
+from nicu.config import AiConfig
 from nicu.evals import extract_run
 from nicu.evals.extract_cases import CASES
 from nicu.evals.extract_score import Case, Ev, answer_key, score_case
@@ -132,6 +133,20 @@ def test_cli_estimates_without_yes_and_never_loads_the_real_config(monkeypatch, 
     assert cli.main(["eval-extract"]) == 0
     out = capsys.readouterr().out
     assert "estimated cost: $" in out and "--yes" in out
+
+
+def test_cli_uses_the_pipeline_model_and_refuses_a_cap_below_the_estimate(monkeypatch, capsys):
+    monkeypatch.setattr(cli.notes, "resolve_api_key", lambda: pytest.fail("no call may be made"))
+    assert cli.main(["eval-extract"]) == 0
+    assert AiConfig().model in capsys.readouterr().out
+    assert cli.main(["eval-extract", "--yes", "--max-usd", "0.05"]) == 2
+    assert "above the cap" in capsys.readouterr().out
+
+
+def test_unsent_notes_make_the_score_partial(tmp_path):
+    path = extract_run.run(FakeClient(answers), "claude-sonnet-5-5", CASES, runs=1, max_usd=0.2,
+                           out_dir=tmp_path)
+    assert "PARTIAL" in extract_run.format_report(json.loads(path.read_text()), CASES)
 
 
 def test_holdout_failures_are_counted_but_not_detailed():

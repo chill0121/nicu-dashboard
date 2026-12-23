@@ -92,6 +92,8 @@ def format_report(saved: dict, cases: Sequence[Case], *, show_holdout: bool = Fa
         *(_line(f, n) for f, n in fields.items()), "",
         f"right answers lost to the quote guard: {lost}",
     ]
+    if len(saved["answers"]) < len(cases) * runs:
+        out.insert(2, f"PARTIAL: {len(saved['answers'])} of {len(cases) * runs} answers")
     if problems:
         out += ["", "problems" + ("" if show_holdout else " (held-out cases not shown)") + ":"]
         out += [f"  {p}" + (f" [{n} of {runs} runs]" if runs > 1 else "")

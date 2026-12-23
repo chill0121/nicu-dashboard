@@ -279,7 +279,6 @@ def test_occasional_events_without_count():
 
 
 @pytest.mark.parametrize(("item", "reason"), [
-    (brady("Continues to have occasional events", count=2, count_stated=False), "count_mismatch"),
     (brady("Continues to have occasional events", count=None, count_stated=True), "count_mismatch"),
     (brady("No A/B/D's this shift", count=None, count_stated=False), "negated"),
     (brady("No A/B/D's this shift", count=1), "negated"),
@@ -349,3 +348,27 @@ def test_order_line_interval_is_not_a_volume():
     item = order(EVERY_LINE, volume_ml_per_feed=3)
     d = guard_details(facts(feeding_order=item), EVERY_LINE)
     assert d.facts.feeding_order.volume_ml_per_feed is None
+
+
+def test_unstated_count_is_blanked_and_the_event_kept():
+    note = "Brady at 02:15 to 68, self-resolved."
+    row = {"count": 1, "count_stated": False, "time_text": "02:15", "event_date_text": None,
+           "period_text": None, "stimulation": "none", "quote": note}
+    d = guard_details(facts(brady_events=[row], brady_status="events"), note)
+    (kept,) = d.facts.brady_events
+    assert (kept.count, kept.count_stated, kept.time_text) == (None, False, "02:15")
+    assert "brady_events" not in d.drops  # blanking is still counted under ungrounded fields
+
+
+def test_invented_count_on_a_standing_phrase_never_survives():
+    quote = "Continues to have occasional events"
+    d = guard_details(facts(brady_events=[brady(quote, count=2, count_stated=False)]), quote)
+    assert [e.count for e in d.facts.brady_events] == [None]
+
+
+def test_unstated_count_on_a_negated_row_is_still_dropped():
+    note = "No bradycardia at 02:15 care."
+    row = {"count": 1, "count_stated": False, "time_text": None, "event_date_text": None,
+           "period_text": None, "stimulation": "not_stated", "quote": note}
+    d = guard_details(facts(brady_events=[row]), note)
+    assert d.facts.brady_events == []

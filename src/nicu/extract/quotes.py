@@ -452,8 +452,7 @@ def _event_negated(quote_n: str) -> bool:
 def _brady_reason(item, quote_n: str) -> str | None:
     count = item.count
     if not item.count_stated:
-        if count is not None:
-            return "count_mismatch"
+        # a count given as "not stated" is blanked by _check_brady; the event itself is kept
         return "negated" if _NEGATION.search(quote_n) else None
     if count is None:
         return "count_mismatch"
@@ -794,7 +793,8 @@ def _check_brady(item, quote_n: str, nulled: list[str], note=None
                 item = item.model_copy(update={"event_date_text": token})
     if item.period_text is None and _long_in_quote(quote_n):
         return item, nulled, "period_out_of_scope"
-    if item.count_stated and not _stated_counts(quote_n):
+    if (item.count_stated and not _stated_counts(quote_n)) or (
+            not item.count_stated and item.count is not None):
         item = item.model_copy(update={"count": None, "count_stated": False})
         nulled = [*nulled, "count"]
     return item, nulled, None
