@@ -127,7 +127,7 @@ def test_followup_banner_links_first_twin_with_items(db, monkeypatch):
 
     monkeypatch.setattr(app_mod, "build_overview", patched)
     r = make_client(conn, cfg).get("/", headers=PARENT)
-    assert re.search(r'href="/patient/twin_b[^"]*"[^>]*>[^<]*1 item', r.text)
+    assert re.search(r'href="/patient/twin_b[^"]*"[^>]*>[^<]*Eye exam', r.text)
 
 
 def test_no_external_urls(page):

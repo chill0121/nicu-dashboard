@@ -77,8 +77,8 @@ def test_banner_per_twin_links_and_count_without_target(db_two):
         r = make_client(conn, cfg).get("/", headers=PARENT)
     finally:
         app_mod.build_overview = real
-    assert re.search(r'href="/patient/twin_a#followups"[^>]*>\s*Twin A: 1 item to follow up on', r.text)
-    assert re.search(r'href="/patient/twin_b#followups"[^>]*>\s*Twin B: 1 item to follow up on', r.text)
+    assert re.search(r'href="/patient/twin_a#followups"[^>]*>\s*Twin A: Eye exam<', r.text)
+    assert re.search(r'href="/patient/twin_b#followups"[^>]*>\s*Twin B: Eye exam<', r.text)
 
     def nocards(c, cf, now):
         vm = real(c, cf, now)
@@ -247,7 +247,7 @@ def test_visits_row_lists_every_entry_when_opened(empty):
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert "Show all" not in html  # round 4: no second fold; the open row lists everything
     row = html.split('<span class="row-label">Who visited</span>')[1].split("</details>")[0]
-    assert "5 recent" in row
+    assert "Last: Dietitian, today" in row
     assert row.count("<li>") == 5  # more than the old limit of 3
     for role in ("Nurse", "Dietitian", "Lactation", "Music therapy", "Physician"):
         assert role in row

@@ -91,7 +91,7 @@ def test_occasional_events_since_the_last_brady_are_never_hidden(empty):
     html, sec = section(conn, cfg)
     last = rows(sec)["Last brady"]
     assert "3 days ago" in last and "later notes mention occasional events" in last
-    assert "Not in notes today" not in html and "Occasional events mentioned" in text_of(html)
+    assert "No count in today" not in html and "Occasional events mentioned" in text_of(html)
 
 
 def test_only_occasional_events_known(empty):

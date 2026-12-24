@@ -35,7 +35,7 @@ def test_tile_has_weight_feeding_breathing_brady_in_that_order(empty):
     add_intake(conn, NOW - timedelta(hours=3))
     add_resp(conn, NOW - timedelta(hours=27))
     t = tile(get(conn, cfg, "/").text)
-    assert re.findall(r"<dt>([^<]+)", t) == ["Weight", "Feeding", "Breathing", "Brady today"]
+    assert re.findall(r"<dt>([^<]+)", t) == ["Weight", "Feeding", "Breathing", "Bradys"]
     words = text_of(t)
     assert "328 mL" in words and "nasal cannula" in words
     assert build_overview(conn, cfg, NOW).cards[0].resp_when_text in words
