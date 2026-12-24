@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
@@ -23,6 +24,8 @@ from fastapi.templating import Jinja2Templates
 from nicu.config import Config
 from nicu.context.refresh import refresh_context
 from nicu.derive import brady, followups
+from nicu.derive.timeutil import today as local_today
+from nicu.photos import PhotoLibrary
 from nicu.secrets import resolve_google_key
 from nicu.web import access as access_mod
 from nicu.web.auth import Identity, header_values, require_parent, resolve_identity
@@ -35,6 +38,7 @@ from nicu.web.charts import (
     line_chart,
     paired_line_chart,
     paired_rows,
+    share_strip,
     sparkline,
 )
 from nicu.web.refresh import (
@@ -56,6 +60,7 @@ from nicu.web.views import (
     build_overview,
     build_status,
     nav_twins,
+    photo_vms,
     twin_slot,
 )
 
@@ -170,8 +175,16 @@ def _deny():
     return _harden(PlainTextResponse(FORBIDDEN_BODY, status_code=403))
 
 
+# Photos may stay in the reader's own browser for an hour, so the slider moves without loading each
+# one again. "private" keeps them out of Cloudflare's cache.
+PHOTO_CACHE = "private, max-age=3600"
+
+
 def _harden(response):
+    photo = response.headers.get("cache-control") == PHOTO_CACHE
     for k, v in SECURITY_HEADERS.items():
+        if photo and k == "Cache-Control":
+            continue
         response.headers[k] = v
     response.headers[MARKER_HEADER] = "1"
     return response
@@ -250,6 +263,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))  # autoescape on
     templates.env.globals.update(
         sparkline=sparkline,
+        share_strip=share_strip,
         bar_strip=bar_strip,
         idfs_strip=idfs_strip,
         day_marks=lambda marks: day_marks(marks, top=BRADY_SCALE),
@@ -265,6 +279,7 @@ def create_app(
         twin_slot=lambda key: twin_slot(cfg, key),
         brady_legend=BRADY_LEGEND,
         context_enabled=cfg.context is not None,
+        photos_enabled=cfg.photos_dir is not None,
         refresh_info=lambda: _refresh_info(runner.status()),
         summary_info=lambda key: _refresh_info(summary_runners[key].status()),
     )
@@ -315,6 +330,60 @@ def create_app(
     def healthz():
         return {"ok": True}
 
+    library = None
+    if cfg.photos_dir is not None:
+        born = min(p.birth_date for p in cfg.patients)
+        library = PhotoLibrary(cfg.photos_dir, cfg.data_dir / "photo-cache", cfg.timezone, born)
+
+    def _photo_of_the_day():
+        """Today's photo for the overview; None when there is none or anything goes wrong."""
+        if library is None:
+            return None
+        try:
+            day = local_today(clock(), cfg.timezone)
+            pick = library.of_the_day(library.scan(day).photos, day)
+            return photo_vms([pick], cfg.patients)[0] if pick else None
+        except Exception:  # noqa: BLE001 - a photo never takes the medical page down
+            return None
+
+    @app.get("/photos", response_class=HTMLResponse)
+    def photos_page(request: Request, at: int | None = None):
+        if library is None:
+            raise HTTPException(404)
+        found = library.scan(local_today(clock(), cfg.timezone))
+        shown = photo_vms(found.photos, cfg.patients)
+        last = len(shown) - 1
+        return templates.TemplateResponse(
+            request,
+            "photos.html",
+            {
+                "photos": shown,
+                "i": last if at is None else max(0, min(at, last)),
+                "left_out": found.left_out,
+                "user_name": request.state.identity.name,
+                "nav_current": "photos",
+            },
+        )
+
+    @app.get("/photos/another", response_class=HTMLResponse)
+    def another_photo(request: Request, after: str = ""):
+        found = library.scan(local_today(clock(), cfg.timezone)).photos if library else []
+        pick = library.another(found, after) if found else None
+        if pick is None:
+            raise HTTPException(404)
+        photo = photo_vms([pick], cfg.patients)[0]
+        return templates.TemplateResponse(request, "_moment.html", {"photo": photo})
+
+    @app.get("/photos/file/{pid}")
+    def photo_file(pid: str):
+        path = library.copy(pid) if library else None
+        if path is None and library is not None:  # a page opened before the service restarted
+            library.scan(local_today(clock(), cfg.timezone))
+            path = library.copy(pid)
+        if path is None:
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": PHOTO_CACHE})
+
     @app.get("/", response_class=HTMLResponse)
     def overview(request: Request):
         who: Identity = request.state.identity
@@ -341,6 +410,7 @@ def create_app(
                 "followup_target": first.key if first else None,
                 "status": vm,
                 "nav_current": "overview",
+                "photo": _photo_of_the_day(),
             },
         )
 

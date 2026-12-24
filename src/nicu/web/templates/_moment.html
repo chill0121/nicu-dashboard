@@ -1,0 +1,8 @@
+<section id="moment" class="section moment" aria-labelledby="h-moment">
+  <h2 id="h-moment">Photos</h2>
+  <figure class="photo">
+    <a href="/photos"><img src="/photos/file/{{ photo.id }}" alt="Photo from {{ photo.when }}{% if photo.age %}, {{ photo.age }}{% endif %}" loading="lazy"></a>
+    <figcaption><strong>{{ photo.when }}</strong>{% if photo.age %} &middot; {{ photo.age }}<br>{{ photo.corrected }}{% endif %}</figcaption>
+  </figure>
+  <button class="button" type="button" hx-get="/photos/another?after={{ photo.id }}" hx-target="#moment" hx-swap="outerHTML">Show another</button>
+</section>

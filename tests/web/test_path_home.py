@@ -44,7 +44,7 @@ def test_shows_each_step_with_the_note_it_came_from(empty):
     r = rows(sec)
     assert list(r) == ["By mouth", "Bed", "Caffeine", "Last brady", "Coming up"]
     assert "37%" in r["By mouth"] and "118 mL" in r["By mouth"] and "note today" in r["By mouth"]
-    assert "31, 37" in r["By mouth"]
+    assert "31%" in sec and "37%" in sec  # the chart by day
     assert "open crib" in r["Bed"] and "note today" in r["Bed"]
     assert "stopped" in r["Caffeine"]
     assert "3 days ago" in r["Last brady"] and "from notes" in r["Last brady"] and "incomplete" not in r["Last brady"]

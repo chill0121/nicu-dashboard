@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Photos · NICU dashboard{% endblock %}
+{% block content %}
+<h1>Photos</h1>
+{% if photos %}
+{% set p = photos[i] %}
+<figure id="photo" class="photo photo-large">
+  <img id="photo-img" src="/photos/file/{{ p.id }}" alt="Photo from {{ p.when }}{% if p.age %}, {{ p.age }}{% endif %}">
+  <figcaption><strong id="photo-when">{{ p.when }}</strong>{% if p.age %} &middot; <span id="photo-age">{{ p.age }}</span><br><span id="photo-corrected">{{ p.corrected }}</span>{% endif %}</figcaption>
+</figure>
+<div class="photo-nav">
+  <a id="photo-prev" class="button" href="/photos?at={{ [i - 1, 0]|max }}" aria-label="Earlier photo">&lsaquo;</a>
+  <span id="photo-count" class="muted" aria-live="polite"></span>
+  <a id="photo-next" class="button" href="/photos?at={{ [i + 1, photos|length - 1]|min }}" aria-label="Later photo">&rsaquo;</a>
+</div>
+{% set days = photos[-1].day %}
+{% if days %}
+<div class="photo-slider">
+  <input id="photo-slider" type="range" min="0" max="{{ days }}" value="{{ p.day }}" step="1" aria-label="Day" aria-valuetext="{{ p.when }}">
+  <div class="photo-ends muted" aria-hidden="true"><span>{{ photos[0].when }}</span><span>{{ photos[-1].when }}</span></div>
+</div>
+{% endif %}
+<ol id="photo-list" hidden data-at="{{ i }}">
+  {% for x in photos %}<li data-id="{{ x.id }}" data-day="{{ x.day }}" data-when="{{ x.when }}" data-age="{{ x.age }}" data-corrected="{{ x.corrected }}"></li>
+  {% endfor %}
+</ol>
+<script src="/static/photos.js" defer></script>
+{% else %}
+<p>No photos yet. Add them to the photos folder on the host computer.</p>
+{% endif %}
+{% if left_out %}
+<details class="explain"><summary>{{ left_out|length }} photo{{ "" if left_out|length == 1 else "s" }} left out</summary>
+  <p>These have no date, a date outside the stay so far, or could not be opened. To set a date, start the file name with it, like 2026-12-14 bath.jpg.</p>
+  <ul>{% for n in left_out %}<li>{{ n }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

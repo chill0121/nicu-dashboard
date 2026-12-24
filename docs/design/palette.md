@@ -38,6 +38,9 @@ Contrast is the WCAG ratio and colour distance is CIELAB dE76, both computed by 
 | `--delta-down` | `#ff8a80` | `#c0201a` | Weight went down (arrow and text) | weight-change arrow on the overview tile and detail key facts only | 7.4 surface / 6.6 raised | 6.1 surface / 5.1 raised |
 | `--nav-home` | `#c9cde4` | `#3d4260` | Overview item accent | Overview nav item | 10.8 surface / 9.5 raised | 9.8 surface / 8.3 raised |
 | `--focus-on-fill` | `#0f111a` | `#ffffff` | Focus ring on a filled nav item | ring inside the current nav item | 7.2 on twin-a / 5.3 on twin-b / 12.0 on nav-home | 6.7 on twin-a / 6.4 on twin-b / 9.8 on nav-home |
+| `--photo-bg` | `#14161f` | `#14161f` | Backdrop of a photo | behind a photo that does not fill its frame | n/a | n/a |
+| `--photo-band` | `rgb(10 11 18 / 0.68)` | `rgb(10 11 18 / 0.68)` | Caption band | under the date and ages on a photo | n/a | n/a |
+| `--photo-text` | `#ffffff` | `#ffffff` | Caption text | date and ages on that band | 7.0 over a white photo | 7.0 over a white photo |
 
 ## Text on a filled accent (`--color-on-fill`)
 

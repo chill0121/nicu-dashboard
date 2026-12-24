@@ -18,7 +18,7 @@ EXAMPLE = ROOT / "config.example.toml"
 DEFAULT_CONFIG = Path.home() / "Library/Application Support/nicu-dashboard/config.toml"
 # Non-sensitive config keys. `client_auth` is an enum; patient `key`s must not be names
 # (README) because they appear in probe output that is shared.
-PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir", "client_auth", "key", "tls_cert", "tls_key",
+PUBLIC_KEYS = {"base_url", "redirect_uri", "scopes", "keychain_service", "data_dir", "photos_dir", "client_auth", "key", "tls_cert", "tls_key",
                "timezone", "ai", "model", "max_notes_per_run", "max_usd_per_run", "max_workers",
                "role",  # an enum ("parent"/"family"): a common word, not a secret
                "sex"}  # an enum ("male"/"female"): the growth standard code needs both words
@@ -147,14 +147,27 @@ def tree_files(root: Path = ROOT) -> dict[str, str]:
     return files
 
 
-def staged_files() -> dict[str, str]:
-    """Return {path: text} for staged added/copied/modified UTF-8 files."""
+PHOTO_SUFFIXES = {".jpg", ".jpeg", ".heic", ".heif"}
+
+
+def photo_violations(names: list[str]) -> list[Violation]:
+    """Anything in photos/, and any photo elsewhere: this repository is public."""
+    return [Violation(n, "photo") for n in names
+            if n.startswith("photos/") or Path(n).suffix.lower() in PHOTO_SUFFIXES]
+
+
+def staged_names() -> list[str]:
     out = subprocess.run(
         ["git", "diff", "--cached", "--no-renames", "--name-only", "--diff-filter=ACM", "-z"],
         capture_output=True, check=True,
     ).stdout
+    return list(filter(None, out.decode().split("\0")))
+
+
+def staged_files() -> dict[str, str]:
+    """Return {path: text} for staged added/copied/modified UTF-8 files."""
     files = {}
-    for name in filter(None, out.decode().split("\0")):
+    for name in staged_names():
         blob = subprocess.run(["git", "show", f":{name}"], capture_output=True, check=True).stdout
         try:
             files[name] = blob.decode("utf-8")
@@ -184,7 +197,7 @@ def main() -> int:
     else:
         values = {}
         print("privacy_check: no private config found; running pattern checks only")
-    violations = find_violations(staged_files(), values)
+    violations = photo_violations(staged_names()) + find_violations(staged_files(), values)
     for v in violations:
         print(f"privacy_check: {v.path}: {v.kind}")
     return 1 if violations else 0

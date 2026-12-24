@@ -12,12 +12,14 @@ total in mL alone, as long as it is recent (PERCENT_KEEP).
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from nicu.derive.brady import parse_event_date
 from nicu.derive.timeutil import local_day, today
 from nicu.derive.visits import NAIVE_NOTE_TIME, NAIVE_NOW, aware_utc
 
 TREND_DAYS = 7
+DAY_START = timedelta(hours=7)  # 24 h totals run 7 AM to 7 AM
 PERCENT_KEEP = timedelta(hours=36)
 CHARTING_ROLES = frozenset({"physician_neonatology", "physician_other", "nurse"})
 
@@ -46,6 +48,8 @@ class PathHome:
     crib: Status | None = None
     caffeine: Status | None = None
     oral_percents: list[float] = field(default_factory=list)  # oldest first
+    share_days: list[tuple[date, float | None]] = field(default_factory=list)  # see share_week
+    share_week_ago: float | None = None  # the share exactly 7 days before the newest one
 
 
 def _instant(ts: str) -> datetime:
@@ -56,6 +60,27 @@ def _rows(conn, sql: str, key: str, now: datetime) -> list[sqlite3.Row]:
     """Rows at or before `now`, oldest first."""
     rows = [r for r in conn.execute(sql, (key,)) if _instant(r["at"]) <= now]
     return sorted(rows, key=lambda r: (_instant(r["at"]), r["doc_id"]))
+
+
+def covered_day(at: str, tz: str) -> date:
+    """The day a 24 h total covers: the last one that ran 7 AM to 7 AM before the note."""
+    return (_instant(at).astimezone(ZoneInfo(tz)).replace(tzinfo=None) - DAY_START).date() - timedelta(days=1)
+
+
+def share_week(shares: dict[date, float], now_day: date) -> list[tuple[date, float | None]]:
+    """The share by mouth of each day of the past week, from the first day with any by mouth.
+
+    A day the notes give no share for is None, never 0. The week ends at the newest day a note
+    can be expected for: yesterday's total is written during today.
+    """
+    fed = [d for d, p in shares.items() if p > 0]
+    if not fed:
+        return []
+    end = max(max(shares), now_day - timedelta(days=2))
+    start = max(min(fed), end - timedelta(days=TREND_DAYS - 1))
+    days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
+    found = [(d, shares.get(d)) for d in days]
+    return found if any(p is not None for _, p in found) else []
 
 
 def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> PathHome:
@@ -70,6 +95,8 @@ def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Pat
     whole = [r for r in totals if r["period"] != "shift"]
     start = today(now, tz) - timedelta(days=TREND_DAYS - 1)
     by_day = {local_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
+    shares = {covered_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
+    newest_share = max(shares, default=None)
     last = (whole or totals or [None])[-1]
     percents = [r for r in whole if r["percent"] is not None]
     if percents and _instant(last["at"]) - _instant(percents[-1]["at"]) <= PERCENT_KEEP:
@@ -80,4 +107,6 @@ def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Pat
         if last is not None else None,
         crib=newest.get("crib"), caffeine=newest.get("caffeine"),
         oral_percents=[p for d, p in sorted(by_day.items()) if d >= start],
+        share_days=share_week(shares, today(now, tz)),
+        share_week_ago=shares.get(newest_share - timedelta(days=7)) if newest_share else None,
     )

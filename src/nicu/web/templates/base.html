@@ -35,6 +35,12 @@
       <svg class="icon bead-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7"/></svg>
       <span class="nav-label">{{ tlabel }}</span>{% if here %}<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endif %}</a></li>
     {% endfor %}
+    {% if photos_enabled %}
+    {% set here = nav_current == 'photos' %}
+    <li><a class="nav-item nav-home{% if here %} is-current{% endif %}" href="/photos"{% if here %} aria-current="page"{% endif %}>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 17 5-4 3 2.5 4-4.5 4 4.5"/></svg>
+      <span class="nav-label">Photos</span>{% if here %}<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endif %}</a></li>
+    {% endif %}
   </ul>
 </nav>
 </div>

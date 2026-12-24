@@ -3,6 +3,8 @@
 
 # Defaults to ~/Library/Application Support/nicu-dashboard
 # data_dir = "~/Library/Application Support/nicu-dashboard"
+# Family photos. Defaults to the photos/ folder of this project, which git ignores.
+# photos_dir = "~/dev/nicu-dashboard/photos"
 # IANA time zone used for day boundaries. Default: America/Los_Angeles
 # timezone = "America/Los_Angeles"
 

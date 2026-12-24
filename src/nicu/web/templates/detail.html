@@ -59,10 +59,15 @@
     {% for s in vm.steps %}
     <div><dt>{{ s.label }}</dt>
       <dd><span class="step-value{% if s.value in ("not stated", "no dates in the notes") %} is-empty{% endif %}">{{ s.value }}</span>
-        {%- if s.sub %} <span class="step-sub">{{ s.sub }}</span>{% endif %}
-        {%- if s.trend %} <span class="step-sub">by day: {% for v in s.trend %}{{ fmt_num(v) }}{{ ", " if not loop.last else "%" }}{% endfor %}</span>{% endif %}</dd></div>
+        {%- if s.sub %} <span class="step-sub">{{ s.sub }}</span>{% endif %}</dd></div>
     {% endfor %}
   </dl>
+  {% if vm.card.share_marks %}
+  <figure class="chart share">
+    <figcaption>Share by mouth, by day <span class="muted">(7 AM to 7 AM)</span></figcaption>
+    {{ share_strip(vm.card.share_marks)|safe }}
+  </figure>
+  {% endif %}
 </section>
 {% endif %}
 

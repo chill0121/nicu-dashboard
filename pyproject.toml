@@ -9,7 +9,7 @@ description = "NICU dashboard built on Epic FHIR data"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = ["httpx", "keyring", "PyJWT[crypto]", "cryptography", "anthropic", "pydantic",
-    "fastapi", "uvicorn", "jinja2", "python-multipart"]
+    "fastapi", "uvicorn", "jinja2", "python-multipart", "pillow", "pillow-heif"]
 
 [project.optional-dependencies]
 dev = ["pytest", "respx", "ruff"]

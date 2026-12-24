@@ -9,6 +9,7 @@ config*.toml
 .env*
 .superpowers/
 out/
+/photos/
 *.log
 .DS_Store
 .pytest_cache/

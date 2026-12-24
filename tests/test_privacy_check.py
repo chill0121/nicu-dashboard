@@ -130,6 +130,7 @@ def test_main_reports_without_leaking(monkeypatch, tmp_path, capsys):
     cfg = tmp_path / "config.toml"
     cfg.write_text('[[patients]]\nlabel = "Rosalind"\n')
     monkeypatch.setenv("NICU_CONFIG", str(cfg))
+    monkeypatch.setattr(pc, "staged_names", lambda: ["notes.md"])
     monkeypatch.setattr(pc, "staged_files", lambda: {"notes.md": "Rosalind was here"})
     assert pc.main() == 1
     out = capsys.readouterr().out
@@ -137,6 +138,8 @@ def test_main_reports_without_leaking(monkeypatch, tmp_path, capsys):
     assert "rosalind" not in out.lower()
     monkeypatch.setattr(pc, "staged_files", lambda: {"notes.md": "clean"})
     assert pc.main() == 0
+    monkeypatch.setattr(pc, "staged_names", lambda: ["photos/a.jpg"])
+    assert pc.main() == 1
 
 
 def test_staged_files_git_argv(monkeypatch):
@@ -235,3 +238,8 @@ def test_sex_is_an_ordinary_word_but_the_rest_of_the_patient_stays_private(tmp_p
     cfg = tmp_path / "config.toml"
     cfg.write_text('[[patients]]\nkey = "twin_a"\nlabel = "Zebulon"\nbirth_date = 2031-02-03\nsex = "male"\n')
     assert set(pc.config_values([cfg])) == {"Zebulon", "2031-02-03"}
+
+
+def test_photos_never_get_committed():
+    bad = ["photos/2031-03-14 a.jpg", "photos/notes.txt", "docs/a.HEIC", "src/x.jpeg"]
+    assert [v.path for v in pc.photo_violations([*bad, "src/nicu/photos.py", "tests/test_photos.py"])] == bad

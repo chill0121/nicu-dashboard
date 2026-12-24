@@ -47,6 +47,8 @@
     {% else %}
     <p>{{ card.feeding_text }}{{ tag("feeding_text") }}</p>
     {% endif %}
+    {% if card.share_marks %}<p class="share-title">Share by mouth, by day (7 AM to 7 AM)</p>
+    <div class="strip share">{{ share_strip(card.share_marks)|safe }}</div>{% endif %}
     {{ row_close() }}
     {% endif %}
 

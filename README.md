@@ -52,6 +52,11 @@ Then set `redirect_uri = "https://localhost:8765/callback"`, `tls_cert` and `tls
 ## Running it as a service
 `.venv/bin/nicu service install|status|logs|uninstall` manages the launchd agents (web, scheduled pipeline, daily summary and optionally the tunnel). Setup steps are in `docs/deploy/cloudflare.md` and `docs/review/parent-review-2.md`. The agents run only while you are logged in and the Mac is awake.
 
+## Photos
+Put photos in `photos/` in this folder (git ignores it). They show up the next time a page is opened.
+JPEG, PNG, WebP and iPhone HEIC files work; videos are skipped. A photo without a date is left out:
+start its file name with one, like `2026-12-14 bath.jpg`.
+
 ## Sandbox vs real configs
 
 Use the Epic sandbox (`https://fhir.epic.com/interconnect-fhir-oauth/api/FHIR/R4/`) with a separate config so test data never mixes with real data:

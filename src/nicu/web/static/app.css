@@ -27,6 +27,9 @@
   --subject-notes: #7a6652;
   --subject-context: #4a2bd0;
   --nav-home: #3d4260;
+  --photo-bg: #14161f;
+  --photo-band: rgb(10 11 18 / 0.68);
+  --photo-text: #ffffff;
   --focus-on-fill: #ffffff;
   --delta-up: #17692f;
   --delta-down: #c0201a;
@@ -88,6 +91,9 @@
     --subject-notes: #b3a99a;
     --subject-context: #896ef7;
     --nav-home: #c9cde4;
+    --photo-bg: #14161f;
+    --photo-band: rgb(10 11 18 / 0.68);
+    --photo-text: #ffffff;
     --focus-on-fill: #0f111a;
     --delta-up: #4cd97b;
     --delta-down: #ff8a80;
@@ -417,6 +423,9 @@ a.tag::after { content: ""; position: absolute; inset: -12px -6px; }
 .strip { color: var(--subject, var(--color-muted)); margin-top: var(--space-1); }
 .chart svg, .strip svg, .spark svg, .lab-spark svg { color: var(--subject, var(--color-primary)); }
 .axis { fill: var(--color-muted); }
+.share-num { fill: var(--color-text); paint-order: stroke; stroke: var(--color-bg); stroke-width: 4px; }
+.share svg { display: block; max-width: 100%; height: auto; }
+.share-title { margin: var(--space-2) 0 0; font-weight: 700; }
 .axis-line { stroke: var(--color-muted); stroke-width: 1.5; fill: none; }
 .idfs-num { fill: var(--color-text); }
 .idfs-num.on-fill { fill: var(--color-on-fill); }
@@ -736,3 +745,19 @@ svg { max-width: 100%; height: auto; }
 .percentiles thead td { border-top: 0; }
 .percentiles .is-main { background: var(--color-raised); color: var(--color-text); }
 .percentiles td.is-main { font-weight: 700; font-size: var(--font-size-lg); }
+
+/* Photos: the caption lies on the photo over its own dark band, so it reads on any picture. */
+.photo { position: relative; margin: var(--space-3) 0; border-radius: var(--radius-lg); overflow: hidden; background: var(--photo-bg); }
+.photo img { display: block; width: 100%; aspect-ratio: 4 / 5; max-height: 68vh; object-fit: contain; }
+.photo figcaption {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-2) var(--space-3);
+  background: var(--photo-band); color: var(--photo-text); font-size: var(--font-size-sm); pointer-events: none;
+}
+.photo-large { touch-action: pan-y pinch-zoom; }
+.moment { max-width: 32rem; }
+.photo-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.photo-nav .button { display: inline-flex; align-items: center; justify-content: center; min-width: 56px; min-height: 48px; font-size: var(--font-size-lg); }
+.photo-nav [aria-disabled="true"] { opacity: 0.4; }
+.photo-slider { margin: var(--space-3) 0 var(--space-4); }
+.photo-slider input { display: block; width: 100%; height: 44px; margin: 0; accent-color: var(--color-primary); }
+.photo-ends { display: flex; justify-content: space-between; font-size: var(--font-size-sm); }

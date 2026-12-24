@@ -429,6 +429,38 @@ def day_marks(days: list[tuple[str, int | None, str, str]], top: float | None = 
     return _svg(width, height, label, "".join(parts))
 
 
+def share_strip(days: list[tuple[str, float | None, str]]) -> str:
+    """The share by mouth per day, always on a 0 to 100% axis: (day label, percent or None, title).
+
+    None is a dash, never a zero. The bars keep their width whatever the number of days.
+    """
+    left, slot, bar_w, top, base = 40, 42, 26, 20, 120
+    width, height = left + slot * max(len(days), 1) + 4, 142
+    parts = [
+        f'<line class="axis-line grid" x1="{left}" y1="{y}" x2="{width}" y2="{y}" opacity="0.35"/>'
+        f'<text class="axis" x="{left - 5}" y="{y + 4}" text-anchor="end" font-size="13" '
+        f'fill="currentColor">{pct}%</text>'
+        for pct, y in ((100, top), (50, (top + base) // 2), (0, base))
+    ]
+    for i, (lab, v, title) in enumerate(days):
+        cx = left + slot * i + slot / 2
+        mark, y, text = "", base, "\u2013"
+        if v is not None:
+            h = min(max(v, 0), 100) / 100 * (base - top)
+            y = base - h
+            mark = f'<rect x="{cx - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w}" height="{h:.1f}" fill="currentColor"/>'
+            text = f"{_fmt(round(v) if 1 <= v <= 99 else v)}%"
+        parts.append(
+            f"<g><title>{escape(title)}</title>{mark}"
+            f'<text class="axis share-num" x="{cx:.1f}" y="{y - 5:.1f}" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{text}</text>'
+            f'<text class="axis" x="{cx:.1f}" y="{base + 17}" text-anchor="middle" font-size="13" '
+            f'fill="currentColor">{escape(lab)}</text></g>'
+        )
+    label = "Share by mouth: " + "; ".join(t for _, _, t in days) if days else "No data"
+    return _svg(width, height, label, "".join(parts))
+
+
 # --- Design round 6: both twins on one pair of axes -------------------------------------------
 
 _PAIR_W, _PAIR_H = 350, 250

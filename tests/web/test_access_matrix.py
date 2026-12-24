@@ -36,6 +36,9 @@ TABLE = {
     ("POST", "/refresh"): (DENIED, DENIED, DENIED, 200),
     ("GET", "/refresh/status"): (DENIED, DENIED, 200, 200),
     ("GET", "/context"): (DENIED, DENIED, 204, 204),  # no context config here: 204, no fetch
+    ("GET", "/photos"): (DENIED, DENIED, 404, 404),  # no photo folder here; test_photos_web has one
+    ("GET", "/photos/another"): (DENIED, DENIED, 404, 404),
+    ("GET", "/photos/file/{pid}"): (DENIED, DENIED, 404, 404),
     ("GET", "/static/{path:path}"): (DENIED, DENIED, 200, 200),  # the static mount
 }
 CALLS = []  # what the app was asked to run: nothing may run for a denied request

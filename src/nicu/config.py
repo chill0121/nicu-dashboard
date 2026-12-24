@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/nicu-dashboard"
 DEFAULT_CONFIG_PATH = DEFAULT_DATA_DIR / "config.toml"
+DEFAULT_PHOTOS_DIR = Path(__file__).resolve().parents[2] / "photos"  # ignored by git
 DEFAULT_KEYCHAIN_SERVICE = "nicu-dashboard"
 CLIENT_AUTH_MODES = ("none", "private_key_jwt")
 DEFAULT_TIMEZONE = "America/Los_Angeles"
@@ -124,6 +125,7 @@ class Config:
     web: WebConfig = WebConfig()
     context: ContextConfig | None = None
     service: ServiceConfig = ServiceConfig()
+    photos_dir: Path | None = None  # family photos; None = no Photos page
 
 
 def _get(table: dict, name: str, typ: type, where: str):
@@ -415,4 +417,5 @@ def load_config(path: Path | None = None) -> Config:
         web=_parse_web(raw),
         context=_parse_context(raw),
         service=_parse_service(raw),
+        photos_dir=Path(_get(raw, "photos_dir", str, "")).expanduser() if "photos_dir" in raw else DEFAULT_PHOTOS_DIR,
     )

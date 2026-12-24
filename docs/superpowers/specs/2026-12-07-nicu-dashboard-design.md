@@ -568,3 +568,19 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **The banner** names each twin's first follow-up and how many more there are.
 - **The lower rows add to the tiles:** the week's bradys, the feeding order and scores with their dates, length and head with the day measured, and the last visit. The breathing row gives its note's time.
 - **The update line** shows its time on phones too.
+
+## 21. Share by mouth, by day (2026-12-23)
+
+- **Where:** a bar chart under Path home on a twin page, and inside the overview's Feeding row. The row's preview compares the newest share with a week earlier, or with the first day until there is a week.
+- **Days** are the ones the 24 h totals cover, 7 AM to 7 AM. The chart starts at the first day with any by mouth and rolls over 7 days. It appears once two days have a share.
+- **A day without a share is a dash, never 0%.** Totals for one shift are left out. The axis always runs from 0 to 100%, so days and twins compare.
+
+## 22. Photos (2026-12-23)
+
+- **Source:** one local folder, `photos/` in the project (`photos_dir` in the config moves it). Git ignores it, and the privacy check refuses a commit with anything from it or any JPEG or HEIC file. Photos never go to Claude. There is no upload and no sorting by twin.
+- **Dates:** a date typed in front of the file name, else the photo's own date, else the stamp phones put in the name. Nothing is guessed: a photo without a date, dated before the birth or in the future, or that cannot be opened is left out, and the page names it.
+- **Copies:** the pages show JPEG copies of at most 1600 px with no metadata (no location), kept in the private data folder and removed with their original. Originals are only read.
+- **Photos page:** opens on the newest photo. A slider stop is a day with photos, so a busy day takes no more room than a quiet one; arrows and swipes move by photo. Date, days old and corrected age lie on the photo.
+- **Overview:** one photo a day, the same for everyone, after the medical cards. "Show another" picks at random. A photo problem never takes the overview down.
+- **Caching:** a browser may keep a photo for an hour; `private` keeps it out of Cloudflare's cache.
+- **Approaches considered:** a slider stop per photo (busy days would take over), an upload page (not needed: one person adds them), and the Mac's own converter instead of Pillow (it does not reliably drop the location).
