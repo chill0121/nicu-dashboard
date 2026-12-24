@@ -39,14 +39,14 @@ NS, NONE, PART = brady.TEXT_NOT_STATED, brady.TEXT_NONE, brady.TEXT_NONE_PARTIAL
 @pytest.mark.parametrize(
     "today,day,value,sub,partial",
     [
-        ("2 events", "3 events", "2 events", "last 24 h: 3 events", False),
-        ("1 event", "1 event", "1 event", "", False),
-        (NONE, NONE, "None reported", "", False),
-        (PART, NS, "None noted", "", True),
-        (NS, PART, "Not in notes today", "last 24 h: none noted", True),
-        (NS, NONE, "Not in notes today", "last 24 h: none reported", False),
-        (NS, NS, "Not in notes today", "", False),
-        (brady.TEXT_SOME, NS, "Events noted, count not stated", "", False),
+        ("2 events", "3 events", "2 events", "today \u00b7 last 24 h: 3 events", False),
+        ("1 event", "1 event", "1 event", "today", False),
+        (NONE, NONE, "None reported", "today", False),
+        (PART, NS, "None noted", "part of today", True),
+        (NS, PART, "No count in today's notes", "last 24 h: none noted", True),
+        (NS, NONE, "No count in today's notes", "last 24 h: none reported", False),
+        (NS, NS, "No count in today's notes", "", False),
+        (brady.TEXT_SOME, NS, "Events noted, count not stated", "today", False),
     ],
 )
 def test_brady_display_one_phrase_one_qualifier(today, day, value, sub, partial):
@@ -172,7 +172,7 @@ def test_overview_shows_each_followup_once_per_level(db_full):
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     assert 'class="followup' not in html  # no list under the tiles
-    assert html.count("to follow up on") == 2  # one banner link per twin, just above the tiles
+    assert html.count("To follow up on") == 1  # one heading, one banner link per twin, just above the tiles
     for key in ("twin_a", "twin_b"):
         assert html.count(f'href="/patient/{key}#followups"') == 1
 

@@ -143,6 +143,14 @@ class TwinCardVM:
     # Design round 6, additive: the day counter ("Day 19") and corrected age spelled out.
     day_text: str = ""
     corrected_text: str = ""
+    # Overview context (2026-12-23), additive: which hours, day or note each number is from.
+    weight_delta_since: str = ""  # "since Tue"
+    feed_tile_oral: str = ""  # "30% by mouth", of the total shown beside it
+    growth_row_text: str = ""  # "length 41 cm, head 29 cm · Dec 20"
+    feeding_row_text: str = ""  # the order and the feeding scores, each with its date
+    brady_row_text: str = ""  # the last 7 days in words
+    resp_row_text: str = ""
+    visits_row_text: str = ""  # "Last: Nurse, today 6:51 AM"
 
 
 RUN_NONE, RUN_OK, RUN_PARTIAL, RUN_FAILED = "none", "ok", "partial", "failed"
@@ -382,6 +390,14 @@ def fmt_rel_day(at: datetime, now: datetime, tz: str) -> str:
     return "yesterday" if n == 1 else f"{n} days ago"
 
 
+def _when_short(at: datetime, now: datetime, tz: str) -> str:
+    """"today 6:51 AM", "yesterday 6:51 AM", else "Dec 20, 6:51 AM": for the overview's small lines."""
+    here = at.astimezone(ZoneInfo(tz))
+    days = (local_today(now, tz) - here.date()).days
+    day = {0: "today", 1: "yesterday"}.get(days, f"{here:%b} {here.day},")
+    return f"{day} {here:%-I:%M %p}"
+
+
 def _abs_time(dt: datetime, tz: str) -> str:
     return f"{dt.astimezone(ZoneInfo(tz)):%a %-I:%M %p}"
 
@@ -539,6 +555,15 @@ def _weight_texts(g) -> tuple[str, str, list[float]]:
     return fmt_weight(g.latest.value), change, [p.value for p in g.trend_7d]
 
 
+def _weight_since(g, today: date, tz: str) -> str:
+    """The day of the weight the change counts from: "since Tue", or "since Dec 9" when that is
+    a week or more ago."""
+    if g.previous is None or g.change_g is None:
+        return ""
+    day = local_day(g.previous.at, tz)
+    return f"since {day:%a}" if (today - day).days < 7 else f"since {day:%b} {day.day}"
+
+
 def _weight_delta(g) -> tuple[str, str, str]:
     """(short text, words for screen readers, direction) for the change since the last weight.
 
@@ -582,13 +607,12 @@ def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
     n, f, o = card.intake, card.latest_feed, card.order
     if n is not None and n.total_ml is not None:
         sub = _intake_when(n.at, now, tz)
-        if n.ml_per_kg is not None:
-            sub += f" \u00b7 {_num(n.ml_per_kg)} mL/kg/day"
         return f"{_num(n.total_ml)} mL", sub
     b = latest_bottles(conn, key, now)
     if b is not None:  # the part taken by mouth, not a whole feed
         word = "latest bottle" if len(b.volumes) == 1 else "latest bottles"
-        return _bottle_total(b), word + (f" ({_bottle_list(b)})" if _itemized(b) else "")
+        return _bottle_total(b), word + (f" ({_bottle_list(b)})" if _itemized(b) else "") + (
+            f" \u00b7 note {_when_short(_parse(b.at), now, tz)}")
     if f is not None and f.volume_ml is not None:
         route = f" {f.route.replace('_', ' ')}" if f.route and f.route != "not_stated" else ""
         return f"{_num(f.volume_ml)} mL", f"last feed{route}"
@@ -626,6 +650,51 @@ def _itemized(b) -> bool:
 def _before_that(b) -> str:
     amounts = f" ({_bottle_list(b)})" if _itemized(b) else ""
     return f"the shift before {_bottle_total(b)}{amounts}"
+
+
+def _bottle_line(conn, key: str, now: datetime, tz: str) -> str:
+    """The tile's bottle line, with the time of its note: it is not part of the total above it."""
+    b = latest_bottles(conn, key, now)
+    if b is None:
+        return ""
+    text = _bottles_short(conn, key, now)
+    return f"Latest {text} \u00b7 note {_when_short(_parse(b.at), now, tz)}"
+
+
+def _oral_share(conn, key: str, now: datetime, tz: str) -> str:
+    """The share by mouth of the tile's 24 h total; "" when it is of another day or one shift."""
+    n, oral = feeding_card(conn, key, "", now).intake, path_home(conn, key, tz, now).oral
+    if n is None or n.total_ml is None or oral is None or oral.percent is None or oral.period != "24h":
+        return ""
+    if _intake_day(_parse(n.at), tz) != _intake_day(_parse(oral.at), tz):
+        return ""
+    whole = round(oral.percent)
+    exact = whole in (0, 100) and whole != oral.percent  # never round up to all or down to nothing
+    return f"{_num(oral.percent) if exact else whole}% by mouth"
+
+
+def _feeding_row(conn, key: str, now: datetime, tz: str, order: str) -> str:
+    """The Feeding row's preview: what the tile above does not say."""
+    card = feeding_card(conn, key, "", now)
+    parts = []
+    if order:
+        parts.append(f"{order} (note {_when_short(_parse(card.order.at), now, tz)})")
+    i = card.idfs
+    if i is not None:
+        scores = [f"{name} {v}" for name, v in (("readiness", i.readiness), ("quality", i.quality)) if v is not None]
+        if scores:
+            day = local_day(i.at, tz)
+            parts.append(f"feeding scores: {', '.join(scores)} ({day:%b} {day.day})")
+    return "; ".join(parts)
+
+
+def _growth_row(g, tz: str) -> str:
+    """Length and head with the day of each: they are measured about once a week."""
+    found = [(name, p, local_day(p.at, tz)) for name, p in (("length", g.length), ("head", g.head)) if p is not None]
+    if len({d for _, _, d in found}) == 1:
+        day = found[0][2]
+        return ", ".join(f"{name} {_num(p.value)} cm" for name, p, _ in found) + f" \u00b7 {day:%b} {day.day}"
+    return ", ".join(f"{name} {_num(p.value)} cm ({d:%b} {d.day})" for name, p, d in found)
 
 
 def _bottles_short(conn, key: str, now: datetime) -> str:
@@ -744,7 +813,7 @@ BRADY_TITLES = {
 _SINCE_UNIT = re.compile(r"\d+ (min|h|d)")
 
 
-BRADY_NOT_TODAY = "Not in notes today"
+BRADY_NOT_TODAY = "No count in today's notes"
 LATER_OCCASIONAL = "later notes mention occasional events"
 BRADY_NOT_YET = "Not in notes yet"
 BRADY_PARTIAL_VALUE = "None noted"
@@ -753,10 +822,11 @@ _CARRY_ON = re.compile(r"(?:continues?|remains?)\b")  # a plan or state that goe
 OVERNIGHT = "overnight shift, 7 PM to 7 AM"
 
 
-def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
+def brady_display(t, has_data: bool, today_date: date | None = None) -> tuple[str, str, bool]:
     """(value, second line, partial) for the brady tiles: one plain phrase, one qualifier.
 
     "none reported" is shown as such only when the notes cover the whole day; a none for part
+    The second line names the hours the value covers, or the last event when today has none.
     of the day reads "None noted" and sets `partial` (the page then adds the one tag
     "from notes"). Nothing stated reads "Not in notes", never as none.
     """
@@ -774,11 +844,18 @@ def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
         value = f"At least {today}"  # another event that day has no count
     else:
         value = today[0].upper() + today[1:]  # "2 events", "Events noted, count not stated"
+    window = OVERNIGHT if t.today_overnight else "part of today" if today == brady.TEXT_NONE_PARTIAL else "today"
     sub = ""
     if day not in (brady.TEXT_NOT_STATED, today):
         sub = "last 24 h: " + (BRADY_PARTIAL_VALUE.lower() if day == brady.TEXT_NONE_PARTIAL else day)
-    if t.today_overnight:
-        sub = OVERNIGHT + (f" \u00b7 {sub}" if sub else "")
+    if value != BRADY_NOT_TODAY:
+        sub = window + (f" \u00b7 {sub}" if sub else "")
+    elif today_date is not None and t.last_event_date is not None:
+        n = (today_date - t.last_event_date).days
+        last = f"last event: { {0: 'today', 1: 'yesterday'}.get(n, f'{n} days ago')}"
+        if t.standing_since_last:
+            last += f" ({LATER_OCCASIONAL})"
+        sub = last + (f" \u00b7 {sub}" if sub else "")
     return value, sub, partial
 
 
@@ -894,11 +971,19 @@ def _latest_row(conn, sql: str, key: str, now: datetime, col: str = "at"):
     return best[1] if best else None
 
 
-def _resp(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
-    """(support, which note it is from) from the newest note that states a mode."""
-    r = _latest_row(
+def _resp_note(conn, key: str, now: datetime):
+    return _latest_row(
         conn, "SELECT doc_id, at, mode FROM resp_support WHERE patient_key=? AND mode IS NOT NULL",
         key, now)  # fmt: skip
+
+
+def _resp_when_short(conn, key: str, now: datetime, tz: str) -> str:
+    return f"note {_when_short(_parse(_resp_note(conn, key, now)['at']), now, tz)}"
+
+
+def _resp(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
+    """(support, which note it is from) from the newest note that states a mode."""
+    r = _resp_note(conn, key, now)
     if r is None or r["mode"] in ("", "not_stated"):
         return NOT_STATED, ""
     return str(r["mode"]).replace("_", " "), f"note {fmt_when(_parse(r['at']), now, tz)}"
@@ -1018,8 +1103,11 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     idfs_history = _idfs_history(conn, p.key, tz, now) if idfs else []
     brady_text, strip, marks, brady_has_data = _brady_full(conn, p.key, tz, now)
     bt = brady.tracker(conn, p.key, tz, now)
-    b_value, b_sub, b_partial = brady_display(bt, brady_has_data)
+    b_value, b_sub, b_partial = brady_display(bt, brady_has_data, today)
     delta_text, delta_words, delta_dir = _weight_delta(g)
+    since = _weight_since(g, today, tz)
+    seen = max(last_seen(conn, p.key, now).items(), key=lambda kv: (kv[1], kv[0]), default=None)
+    week = _brady_week(bt)
     feed_value, feed_sub = _feed_tile(conn, p.key, now, tz)
     resp_text, resp_when = _resp(conn, p.key, now, tz)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
@@ -1096,7 +1184,8 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         weight_lboz=fmt_lb_oz(g.latest.value if g.latest else None),
         weight_lboz_words=fmt_lb_oz_words(g.latest.value if g.latest else None),
         weight_delta_text=delta_text,
-        weight_delta_words=delta_words,
+        weight_delta_words=delta_words.replace("since the last weight", since) if since else delta_words,
+        weight_delta_since=since if delta_text else "",
         weight_delta_dir=delta_dir,
         weight_when_text=_weight_when(g, now, tz),
         brady_today_text=bt.today_text,
@@ -1104,7 +1193,14 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         feed_tile_value=feed_value,
         feed_tile_sub=feed_sub,
         feed_tile_per_feed=_per_feed(conn, p.key, now),
-        feed_tile_bottles="" if feed_sub.startswith("latest bottle") else _bottles_short(conn, p.key, now),
+        feed_tile_bottles="" if feed_sub.startswith("latest bottle") else _bottle_line(conn, p.key, now, tz),
+        feed_tile_oral=_oral_share(conn, p.key, now, tz),
+        growth_row_text=_growth_row(g, tz),
+        feeding_row_text=_feeding_row(conn, p.key, now, tz, order),
+        brady_row_text=week if week != NOT_STATED else b_value,
+        resp_row_text=resp_text + (f" \u00b7 {_resp_when_short(conn, p.key, now, tz)}" if resp_when else ""),
+        visits_row_text=(f"Last: {seen[0].replace('_', ' ').capitalize()}, {_when_short(seen[1], now, tz)}"
+                         if seen else NOT_STATED),
         brady_value=b_value,
         brady_sub=b_sub,
         brady_partial=b_partial,

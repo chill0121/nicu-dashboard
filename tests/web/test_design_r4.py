@@ -272,6 +272,6 @@ def test_who_visited_lists_every_entry(empty):
     assert len(card.visits) == len(ROLES)
     html = make_client(conn, cfg).get("/", headers=PARENT).text
     row = html.split('<span class="row-label">Who visited</span>')[1].split("</details>")[0]
-    assert f"{len(ROLES)} recent" in row
+    assert "Last: " in row
     assert row.count("<li>") == len(ROLES)
     assert "Show all" not in html and "visits[" not in (WEB / "templates/_card.html").read_text()

@@ -16,7 +16,7 @@
   {%- if c.weight_delta_dir == "up" %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 1.5 11 10.5H1Z"/></svg>
   {%- elif c.weight_delta_dir == "down" %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 10.5 1 1.5H11Z"/></svg>
   {%- else %}<svg class="delta-icon" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M1.5 4.5h9v3h-9Z"/></svg>{% endif -%}
-  <span aria-hidden="true">{{ c.weight_delta_text }}</span><span class="sr-only">{{ c.weight_delta_words }}</span></span>
+  <span aria-hidden="true">{{ c.weight_delta_text }}</span><span class="sr-only">{{ c.weight_delta_words }}</span>{% if c.weight_delta_since %}<span class="delta-since" aria-hidden="true">{{ c.weight_delta_since }}</span>{% endif %}</span>
 {%- endif -%}
 {%- endmacro %}
 
@@ -33,8 +33,8 @@
 {% endmacro %}
 
 {% macro brady_stat(c) %}
-{% set quiet = c.brady_value.startswith("Not in notes") %}
-{% call stat("Brady today", "subj-brady" ~ (" is-quiet" if quiet else ""), "from notes" if c.brady_partial else "") %}
+{% set quiet = c.brady_value.startswith("Not in notes") or c.brady_value.startswith("No count") %}
+{% call stat("Bradys", "subj-brady" ~ (" is-quiet" if quiet else ""), "from notes" if c.brady_partial else "") %}
   <span class="stat-value{% if not c.brady_value[0]|int(-1) >= 0 %} is-text{% endif %}{% if quiet %} is-empty{% endif %}">{{ c.brady_value }}</span>
   {% if c.brady_help %}<span class="stat-sub"><strong>{{ c.brady_help }}</strong></span>{% endif %}
   {% if c.brady_sub %}<span class="stat-sub">{{ c.brady_sub }}</span>{% endif %}
@@ -44,9 +44,10 @@
 {% macro feeding_stat(c) %}
 {% call stat("Feeding", "subj-feeds") %}
   <span class="stat-value{% if c.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ c.feed_tile_value }}</span>
-  {% if c.feed_tile_per_feed %}<span class="stat-sub is-inline">{{ c.feed_tile_per_feed }}</span>{% endif %}
-  {% if c.feed_tile_bottles %}<span class="stat-sub">{{ c.feed_tile_bottles }}</span>{% endif %}
+  {% if c.feed_tile_oral %}<span class="stat-sub"><strong>{{ c.feed_tile_oral }}</strong></span>{% endif %}
   {% if c.feed_tile_sub %}<span class="stat-sub">{{ c.feed_tile_sub }}</span>{% endif %}
+  {% if c.feed_tile_per_feed %}<span class="stat-sub">{{ c.feed_tile_per_feed }}</span>{% endif %}
+  {% if c.feed_tile_bottles %}<span class="stat-sub">{{ c.feed_tile_bottles }}</span>{% endif %}
 {% endcall %}
 {% endmacro %}
 

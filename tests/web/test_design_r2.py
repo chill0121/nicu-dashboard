@@ -109,11 +109,11 @@ def test_overview_tiles_hold_both_twins_before_detail_rows(db_full):
         assert re.search(
             r'<a href="/patient/twin_[ab]">', t
         )  # tap target to the detail page
-        for label in ("Weight", "Feeding", "Breathing", "Brady today"):
+        for label in ("Weight", "Feeding", "Breathing", "Bradys"):
             assert f"<dt>{label}" in t
         assert "Not in notes" in t or "None" in t or "event" in t  # one plain brady phrase
         assert "may be incomplete" not in t
-        assert t.index("Weight") < t.index("Feeding") < t.index("Brady today")
+        assert t.index("Weight") < t.index("Feeding") < t.index("Bradys")
         assert (
             "Respiratory" not in t and "Who visited" not in t
         )  # only the glance facts
@@ -228,9 +228,9 @@ def test_key_fact_tiles_and_summary_fold(db_full):
     conn, cfg = db_full
     html = make_client(conn, cfg).get("/patient/twin_a", headers=PARENT).text
     kf = re.search(r'<section id="keyfacts".*?</section>', html, re.DOTALL).group(0)
-    assert [x for x in ("Weight", "Brady today", "Feeding") if f"<dt>{x}" in kf] == [
+    assert [x for x in ("Weight", "Bradys", "Feeding") if f"<dt>{x}" in kf] == [
         "Weight",
-        "Brady today",
+        "Bradys",
         "Feeding",
     ]
     assert "stat-sub" in kf

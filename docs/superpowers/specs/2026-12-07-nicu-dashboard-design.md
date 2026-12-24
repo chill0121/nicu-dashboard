@@ -559,3 +559,12 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Bradycardia:** a count that comes only from the night shift says so, because it can include the evening before.
 - **Latest notable event** skips lines an earlier note already had, and a diagnosis its author's next note no longer mentions.
 - **Bottles written as percentages** ("PO attempts x 3; intake of 50%, 25%, & 80%") are worked out from the feed size ordered when the nurse wrote the note, and shown as "about" with the percentages. Only a note that counts the attempts and gives one percentage for each qualifies; shift and daily averages never do.
+
+## 20. Overview context (2026-12-23)
+
+- **Every overview number names its hours, day or note.** The weight change says "since Tue", the latest bottle gives its note's time, and the brady tile says today, part of today or overnight.
+- **Bradys:** a day without a count reads "No count in today's notes", with the last event. It never reads as none.
+- **Feeding tile:** the share by mouth stands beside the 24 h total only when both cover the same day. mL/kg/day is on the twin page only.
+- **The banner** names each twin's first follow-up and how many more there are.
+- **The lower rows add to the tiles:** the week's bradys, the feeding order and scores with their dates, length and head with the day measured, and the last visit. The breathing row gives its note's time.
+- **The update line** shows its time on phones too.

@@ -8,9 +8,10 @@
 <section class="banner {% if vm.followup_count %}banner-alert{% endif %}" aria-label="Follow-ups">
   {% if vm.followup_count %}
     {% if with_items %}
+    <p class="banner-title">To follow up on</p>
     <ul class="plain">
       {% for c in with_items %}
-      <li><a href="/patient/{{ c.key }}#followups">{{ c.label }}: {{ c.followups|length }} item{{ "" if c.followups|length == 1 else "s" }} to follow up on</a></li>
+      <li><a href="/patient/{{ c.key }}#followups">{{ c.label }}: {{ c.followups[0].label }}{% if c.followups[0].due_text %}, {{ c.followups[0].due_text }}{% endif %}{% if c.followups|length > 1 %}, +{{ c.followups|length - 1 }} more{% endif %}</a></li>
       {% endfor %}
     </ul>
     {% else %}

@@ -114,7 +114,7 @@ def _brady(value: str) -> str:
 
 
 def test_brady_is_a_quiet_one_line_row_unless_there_is_a_count():
-    assert "is-quiet" in _brady("Not in notes today") and "is-quiet" in _brady("Not in notes yet")
+    assert "is-quiet" in _brady("No count in today's notes") and "is-quiet" in _brady("Not in notes yet")
     assert "is-quiet" not in _brady("3 events") and "is-quiet" not in _brady("None reported")
     assert re.search(r"\.stat\.is-quiet \{[^}]*display: flex", CSS_CODE)
     assert "grid-column: 1 / -1" in CSS_CODE

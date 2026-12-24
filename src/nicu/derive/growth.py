@@ -23,6 +23,7 @@ class Growth:
     trend_7d: list[Point] = field(default_factory=list)
     length: Point | None = None
     head: Point | None = None
+    previous: Point | None = None  # the weight change_g counts from
 
 
 def daily_points(conn: sqlite3.Connection, key: str, kind: str, tz: str, today: date) -> list[Point]:
@@ -65,6 +66,7 @@ def growth(conn: sqlite3.Connection, key: str, tz: str, today: date) -> Growth:
         trend_7d=weights[-TREND_DAYS:],
         length=length[-1] if length else None,
         head=head[-1] if head else None,
+        previous=weights[-2] if len(weights) >= 2 else None,
     )
 
 
