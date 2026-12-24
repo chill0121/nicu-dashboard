@@ -9,6 +9,7 @@ carry copied background that can be days old. A percent by mouth is preferred to
 total in mL alone, as long as it is recent (PERCENT_KEEP).
 """
 
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -21,6 +22,8 @@ from nicu.derive.visits import NAIVE_NOTE_TIME, NAIVE_NOW, aware_utc
 TREND_DAYS = 7
 DAY_START = timedelta(hours=7)  # 24 h totals run 7 AM to 7 AM
 PERCENT_KEEP = timedelta(hours=36)
+_ROLLING = re.compile(r"\b(?:past|last|previous)\s+24\s*(?:h|hrs?|hours?)\b", re.IGNORECASE)
+_SEVEN_TO_SEVEN = re.compile(r"\b0?7(?::?00)?\s*(?:am?)?\s*(?:-|to)\s*0?7(?::?00)?\s*(?:am?)?\b", re.IGNORECASE)
 CHARTING_ROLES = frozenset({"physician_neonatology", "physician_other", "nurse"})
 
 
@@ -62,9 +65,16 @@ def _rows(conn, sql: str, key: str, now: datetime) -> list[sqlite3.Row]:
     return sorted(rows, key=lambda r: (_instant(r["at"]), r["doc_id"]))
 
 
-def covered_day(at: str, tz: str) -> date:
-    """The day a 24 h total covers: the last one that ran 7 AM to 7 AM before the note."""
-    return (_instant(at).astimezone(ZoneInfo(tz)).replace(tzinfo=None) - DAY_START).date() - timedelta(days=1)
+def covered_day(at: str, tz: str, quote: str = "") -> date:
+    """The 7 AM to 7 AM day a 24 h total covers: the last one that ended before the note.
+
+    "In the past 24 hours" runs up to the note itself, so it counts for the day it overlaps most:
+    written at 1 AM on Tuesday, it is Monday's.
+    """
+    local = _instant(at).astimezone(ZoneInfo(tz)).replace(tzinfo=None) - DAY_START
+    if _ROLLING.search(quote) and not _SEVEN_TO_SEVEN.search(quote):
+        return (local - timedelta(hours=12)).date()
+    return local.date() - timedelta(days=1)
 
 
 def share_week(shares: dict[date, float], now_day: date) -> list[tuple[date, float | None]]:
@@ -95,7 +105,7 @@ def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Pat
     whole = [r for r in totals if r["period"] != "shift"]
     start = today(now, tz) - timedelta(days=TREND_DAYS - 1)
     by_day = {local_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
-    shares = {covered_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
+    shares = {covered_day(r["at"], tz, r["quote"] or ""): r["percent"] for r in whole if r["percent"] is not None}
     newest_share = max(shares, default=None)
     last = (whole or totals or [None])[-1]
     percents = [r for r in whole if r["percent"] is not None]

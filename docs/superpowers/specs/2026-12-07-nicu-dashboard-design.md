@@ -572,7 +572,7 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 ## 21. Share by mouth, by day (2026-12-23)
 
 - **Where:** a bar chart under Path home on a twin page, and inside the overview's Feeding row. The row's preview compares the newest share with a week earlier, or with the first day until there is a week.
-- **Days** are the ones the 24 h totals cover, 7 AM to 7 AM. The chart starts at the first day with any by mouth and rolls over 7 days. It appears once two days have a share.
+- **Days** are the ones the 24 h totals cover, 7 AM to 7 AM. The chart starts at the first day with any by mouth and rolls over 7 days. It appears once two days have a share. A nurse's "in the past 24 hours" runs up to the note, so it counts for the day it overlaps most: written at 1 AM on Tuesday, it is Monday's.
 - **A day without a share is a dash, never 0%.** Totals for one shift are left out. The axis always runs from 0 to 100%, so days and twins compare.
 
 ## 22. Photos (2026-12-23)

@@ -19,7 +19,7 @@ from nicu.derive.age import age_info
 from nicu.derive.feeding import feeding_card, latest_bottles
 from nicu.derive.feedplan import order_minutes
 from nicu.derive.growth import Point, daily_points, gain_g_per_kg_day, growth
-from nicu.derive.pathhome import path_home
+from nicu.derive.pathhome import covered_day, path_home
 from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import local_day
 from nicu.derive.timeutil import today as local_today
@@ -675,7 +675,7 @@ def _oral_share(conn, key: str, now: datetime, tz: str) -> str:
     n, oral = feeding_card(conn, key, "", now).intake, path_home(conn, key, tz, now).oral
     if n is None or n.total_ml is None or oral is None or oral.percent is None or oral.period != "24h":
         return ""
-    if _intake_day(_parse(n.at), tz) != _intake_day(_parse(oral.at), tz):
+    if _intake_day(_parse(n.at), tz) != covered_day(oral.at, tz, oral.quote):
         return ""
     whole = round(oral.percent)
     exact = whole in (0, 100) and whole != oral.percent  # never round up to all or down to nothing

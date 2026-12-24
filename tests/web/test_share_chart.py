@@ -1,6 +1,8 @@
 # ruff: noqa: F811
 """The share by mouth, day by day (invented data only)."""
 import re
+from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from nicu.derive.pathhome import path_home
 from nicu.web.charts import share_strip
@@ -93,3 +95,31 @@ def test_an_old_share_is_not_shown_as_current_on_the_overview(empty):
     share(conn, 6, 12)
     share(conn, 5, 30)
     assert "by mouth" not in build_overview(conn, cfg, NOW).cards[0].feeding_row_text
+
+
+def rolling(conn, when, percent, quote="Nippled 9% in 12 hours, and 7% in the past 24 hours."):
+    put(conn, "oral_totals", doc_id="r", at=when, percent=percent, period="24h", quote=quote)
+
+
+def test_the_past_24_hours_of_a_night_note_belong_to_the_day_just_ended(empty):
+    conn, cfg = empty
+    rolling(conn, at(-1, 1, 20), 7)
+    share(conn, 0, 30)
+    today = NOW.astimezone(ZoneInfo(cfg.timezone)).date()
+    found = path_home(conn, "twin_a", cfg.timezone, NOW).share_days
+    assert found == [(today - timedelta(days=2), 7), (today - timedelta(days=1), 30)]
+
+
+def test_a_seven_to_seven_total_keeps_its_own_day(empty):
+    conn, cfg = empty
+    rolling(conn, at(-1, 1, 20), 7, quote="%PO past 24hr Average (7A-7A): 7 %")
+    share(conn, 0, 30)
+    found = path_home(conn, "twin_a", cfg.timezone, NOW).share_days
+    assert found[0][0] == NOW.astimezone(ZoneInfo(cfg.timezone)).date() - timedelta(days=3)
+
+
+def test_a_night_note_share_never_stands_beside_the_day_before(empty):
+    conn, cfg = empty
+    put(conn, "intakes", doc_id="i", at=at(-1, 14), total_ml=320, ml_per_kg=150)  # covers two days ago
+    rolling(conn, at(0, 1, 20), 7)  # covers yesterday
+    assert build_overview(conn, cfg, NOW).cards[0].feed_tile_oral == ""
