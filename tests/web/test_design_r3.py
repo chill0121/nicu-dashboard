@@ -26,7 +26,7 @@ JS = (ROOT / "src/nicu/web/static/app.js").read_text()
 
 
 class T:
-    today_count, day_flags_7d, uncounted_7d = None, {}, frozenset()
+    today_count, day_flags_7d, uncounted_7d, today_overnight = None, {}, frozenset(), False
 
     def __init__(self, today, day):
         self.today_text, self.last_24h_text = today, day

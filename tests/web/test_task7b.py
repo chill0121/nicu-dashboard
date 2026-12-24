@@ -167,7 +167,7 @@ def test_intake_strip_labelled_with_ml(empty):
     add_feeding(conn)
     html = get(conn, cfg, "/patient/twin_a").text
     t = text_of(html)
-    assert "Last 7 days with a stated total, oldest first: 232, 248, 328 mL" in t
+    assert "Last 7 with a stated total, oldest first: 232, 248, 328 mL" in t
     svg = re.search(r'id="feeds".*?<div class="strip">(<svg.*?</svg>)', html, re.DOTALL).group(1)
     for v in ("232", "248", "328"):
         assert f">{v}</text>" in svg

@@ -37,6 +37,7 @@ class Oral:
     period: str
     at: str
     doc_id: str
+    quote: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,8 @@ def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Pat
     if percents and _instant(last["at"]) - _instant(percents[-1]["at"]) <= PERCENT_KEEP:
         last = percents[-1]
     return PathHome(
-        oral=Oral(last["volume_ml"], last["percent"], last["period"], last["at"], last["doc_id"])
+        oral=Oral(last["volume_ml"], last["percent"], last["period"], last["at"], last["doc_id"],
+                  last["quote"] or "")
         if last is not None else None,
         crib=newest.get("crib"), caffeine=newest.get("caffeine"),
         oral_percents=[p for d, p in sorted(by_day.items()) if d >= start],

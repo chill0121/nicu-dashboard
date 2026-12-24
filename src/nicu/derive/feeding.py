@@ -16,16 +16,21 @@ ORDER_MAX_AGE before `now` is not current (order None).
 
 import re
 import sqlite3
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from nicu.derive.visits import NAIVE_NOW, aware_utc
 
 # "Nippled 15 ml", "drank 25 mL from a Dr. Brown bottle", "took 25 mL PO"
-_BOTTLE_WORDS = re.compile(r"\bnippl|\bbottle|\bp\.?o\b|\bby mouth\b|\bdr\.? brown", re.IGNORECASE)
+_BOTTLE_WORDS = re.compile(r"\bnippl|\bbottle|\bp\.?o\b|\bby mouth\b|\bdr\.? brown|\bultra preemie\b", re.IGNORECASE)
 # Words that bring a second, different amount into the same sentence.
 _OTHER_AMOUNT = re.compile(r"\bof\b|gavage|tube|\bng\b|\bog\b|remain|total|goal|order", re.IGNORECASE)
-_ML = re.compile(r"(\d+(?:\.\d+)?)\s*ml\b", re.IGNORECASE)
+# "22 ml" and also "21, 42, & 15 mls": numbers in a list share the unit at its end.
+_NUM = re.compile(r"\d+(?:\.\d+)?")
+_ML = re.compile(r"(?<![\d/.a-z])\d+(?:\.\d+)?(?:\s*(?:,\s*(?:&|and\b)?|&|and\b)\s*\d+(?:\.\d+)?)*\s*mls?\b",
+                 re.IGNORECASE)
+SHIFT_START = timedelta(hours=7, minutes=30)  # between the end of a shift and the first notes of the next
 BOTTLES_MAX_AGE = timedelta(hours=24)
 
 ORDER_MAX_AGE = timedelta(days=7)  # an older order is not shown as "current"
@@ -95,6 +100,7 @@ class Bottles:
     volumes: list[float]
     at: str
     doc_id: str
+    earlier: "Bottles | None" = None  # the shift before, when its bottles are separate ones
 
     @property
     def total_ml(self) -> float:
@@ -152,12 +158,25 @@ def is_bottle(route: str | None, quote: str | None) -> bool:
     return route == "bottle" or (route != "tube" and bool(_BOTTLE_WORDS.search(quote or "")))
 
 
-def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime) -> Bottles | None:
+def _amounts(quote: str) -> list[float]:
+    return [float(n) for m in _ML.finditer(quote) for n in _NUM.findall(m[0])]
+
+
+def _shift_no(at: datetime, tz: str) -> tuple[date, int]:
+    """The 12-hour nursing shift an instant falls in, as something that sorts by time."""
+    here = at.astimezone(ZoneInfo(tz)).replace(tzinfo=None) - SHIFT_START
+    return here.date(), here.hour // 12
+
+
+def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime, tz: str | None = None) -> Bottles | None:
     """The bottles of the newest note that states any, if written in the last 24 hours. Amounts of
     different notes are never added: a therapist and a nurse often describe the same bottle.
 
     A list such as "22 ml, 7 ml, 7 ml, and 22 ml" is read from the words, because equal amounts
-    may be stored once; a sentence that also names another amount keeps the stored ones."""
+    may be stored once; a sentence that also names another amount keeps the stored ones.
+
+    With `tz`, `earlier` holds the bottles of the shift before the newest note's shift: those are
+    other bottles, so a single later one does not hide them."""
     by_note: dict[tuple[datetime, str, str], dict[str, list[float]]] = {}
     for r in conn.execute(
         "SELECT at, doc_id, volume_ml, route, quote FROM feeds WHERE patient_key=? AND at IS NOT NULL"
@@ -169,12 +188,23 @@ def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime) -> Bottles
         by_note.setdefault((at, r["doc_id"], r["at"]), {}).setdefault(r["quote"] or "", []).append(r["volume_ml"])
     if not by_note:
         return None
-    _, doc_id, at = newest = max(by_note)
-    volumes: list[float] = []
-    for quote, stored in by_note[newest].items():
-        said = [float(x) for x in _ML.findall(quote)]
-        volumes += said if set(stored) <= set(said) and not _OTHER_AMOUNT.search(quote) else stored
-    return Bottles(volumes, at, doc_id)
+
+    def read(note) -> Bottles:
+        volumes: list[float] = []
+        for quote, stored in by_note[note].items():
+            said = _amounts(quote)
+            volumes += said if set(stored) <= set(said) and not _OTHER_AMOUNT.search(quote) else stored
+        return Bottles(volumes, note[2], note[1])
+
+    newest = max(by_note)
+    latest = read(newest)
+    if tz is not None:
+        shift = {n: _shift_no(n[0], tz) for n in by_note}
+        before = max((s for s in shift.values() if s < shift[newest]), default=None)
+        if before is not None:
+            found = [read(n) for n in sorted(by_note) if shift[n] == before]
+            latest = replace(latest, earlier=max(found, key=lambda b: b.total_ml))
+    return latest
 
 
 def feeding_card(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> FeedingCard:

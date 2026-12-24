@@ -486,7 +486,7 @@ Where this section differs from the sections above, **this section wins**.
 
 - **Phone first:** the dashboard is mostly read on a phone. Judge every change at 390 px first.
 - **Repeated weights:** a note weight equal to the last charted one from an earlier day is not a new measurement. The weight always shows when it was charted.
-- **24 h intake** names the note it came from, and is called an older note after 36 hours.
+- **24 h intake** names the hours it covers (§19), and is called an older note after 36 hours.
 - **"New" results** are those first seen in the last 24 hours (replaces "since the previous sync", §6.7).
 - **Partial syncs** show the update time and name only the twin that was missed.
 - **Dated follow-ups** stay listed through their date, even when reviewed (amends §6.5). Open items come first.
@@ -548,3 +548,13 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Daily intake:** when the notes AI skips a note's intake table, code reads the finished day's total from it. Totals no baby could take are refused.
 - **Daily summary (v3.1):** the prompt explains that AC means before a feed and PC after.
 - **Scheduled runs** go ahead on fresh data when notes are still unread, for example right after a sign-in.
+
+## 19. Audit against the notes (2026-12-23)
+
+- **Authors:** a nursing "End of Shift Note" that names no author counts as a nurse's note.
+- **Bed:** when a doctor's interval history names one bed and the AI read another from that note's physical exam, the history wins: exam lines are repeated for days.
+- **Tube feed length:** a length a doctor's plan gives with a date replaces the order in the same note while that order still shows the earlier length. The page names the plan's date and what the order says. The blood sugar chart dates the change from the plan.
+- **Daily intake** is shown on the day it covers, 7 AM to 7 AM, not the day of the note.
+- **Bottles:** "26, 33, & 12 mls" gives three amounts. When the newest note is from a later shift, the bottles of the shift before are shown beside it.
+- **Bradycardia:** a count that comes only from the night shift says so, because it can include the evening before.
+- **Latest notable event** skips lines an earlier note already had, and a diagnosis its author's next note no longer mentions.

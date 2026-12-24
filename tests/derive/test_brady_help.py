@@ -106,3 +106,18 @@ def test_a_fragment_of_a_counted_sentence_is_the_same_event(conn):  # noqa: F811
     conn.execute("UPDATE brady_events SET stimulation='other' WHERE count IS NULL")
     t = tracker(conn, "a", LA, NOW)
     assert count_on(t, D9) == 1 and t.uncounted_7d == set() and t.helped_7d == {D9}
+
+
+def test_a_count_for_this_shift_adds_to_the_other_shift(tmp_path):
+    from nicu.derive.brady import tracker
+    from nicu.store.db import connect
+
+    c = connect(tmp_path / "own")
+    for doc, at, n, period in (("n", "2031-03-20T12:30:00Z", 4, "this shift"), ("d", "2031-03-21T00:30:00Z", 1, None)):
+        c.execute("INSERT INTO visits VALUES ('a',?,?,'nurse')", (doc, at))
+        c.execute("INSERT INTO brady_events (patient_key, doc_id, at, count, count_stated, kind, period_text, quote,"
+                  " stimulation) VALUES ('a',?,?,?,1,'current',?,?,'none')", (doc, at, n, period, f"{n} events"))
+    from datetime import UTC, datetime
+
+    t = tracker(c, "a", "America/Los_Angeles", datetime(2031, 3, 21, 1, tzinfo=UTC))
+    assert t.today_count == 5 and not t.today_overnight

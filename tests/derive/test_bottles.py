@@ -52,3 +52,26 @@ def test_tube_unclear_old_or_future_feeds_are_not_bottles(conn):
     feed(conn, "o", "2026-06-08T14:00:00Z", 10, "Nippled 10 mL")
     feed(conn, "f", "2026-06-10T20:00:00Z", 10, "Nippled 10 mL")
     assert latest_bottles(conn, "a", NOW) is None
+
+
+def test_a_list_with_one_unit_at_the_end_gives_every_bottle(conn):
+    feed(conn, "n", "2026-06-10T14:00:00Z", 12, "Nippled 26, 33, & 12 mls")
+    assert latest_bottles(conn, "a", NOW).volumes == [26, 33, 12]
+
+
+def test_a_bottle_named_only_by_its_nipple_counts(conn):
+    feed(conn, "n", "2026-06-10T14:00:00Z", 17, "Baby consumes 17 mL via Ultra Preemie")
+    assert latest_bottles(conn, "a", NOW).volumes == [17]
+
+
+def test_the_shift_before_a_later_single_bottle_is_kept_beside_it(conn):
+    feed(conn, "night", "2026-06-10T13:30:00Z", 12, "Nippled 26, 33, & 12 mls")  # 6:30 AM
+    feed(conn, "slp", "2026-06-10T16:00:00Z", 17, "Bottle 17 mL")  # 9 AM
+    b = latest_bottles(conn, "a", NOW, "America/Los_Angeles")
+    assert b.volumes == [17] and b.earlier.volumes == [26, 33, 12]
+
+
+def test_notes_of_one_shift_may_describe_the_same_bottle(conn):
+    feed(conn, "slp", "2026-06-10T01:00:00Z", 17, "Bottle 17 mL")  # both on the day shift before
+    feed(conn, "rn", "2026-06-10T01:30:00Z", 17, "Nippled 17 mL and 9 mL")
+    assert latest_bottles(conn, "a", NOW, "America/Los_Angeles").earlier is None

@@ -28,6 +28,7 @@ Privacy: nothing here prints or logs; the returned dict holds counts only.
 import html
 import sqlite3
 
+from nicu.extract.notetext import bed_from_history, note_role
 from nicu.extract.quotes import apply_guard, day_total_intake
 from nicu.extract.schema import InvalidFacts, NoteFacts, parse_facts
 from nicu.store.db import FACT_DERIVED
@@ -144,8 +145,13 @@ def rebuild_fact_tables(conn: sqlite3.Connection, patient_key: str) -> dict[str,
             continue
         facts, drops = apply_guard(facts, text if isinstance(text, str) else "")
         stale += sum(drops.values())
+        text = text if isinstance(text, str) else ""
         rows = _rows(doc_id, at, facts)
-        if not rows["intakes"] and (day := day_total_intake(text if isinstance(text, str) else "")):
+        rows["visits"] = [(doc_id, at, note_role(facts.author_role, text))]
+        if facts.crib is not None and (bed := bed_from_history(facts.crib.type, facts.crib.quote, text)):
+            rows["care_status"] = [(d, t, k, bed[0], None, bed[1]) if k == "crib" else (d, t, k, *rest)
+                                   for d, t, k, *rest in rows["care_status"]]
+        if not rows["intakes"] and (day := day_total_intake(text)):
             rows["intakes"].append((doc_id, at, *day))
         if at is None:
             skipped += len(rows["measurements"])

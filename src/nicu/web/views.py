@@ -6,6 +6,7 @@ non-empty string ("not stated" when the notes do not say). Every query is keyed 
 patient key, so one twin's rows never reach another twin's card.
 """
 
+import html
 import re
 import sqlite3
 from dataclasses import dataclass, field, replace
@@ -16,8 +17,10 @@ from nicu.config import DEFAULT_TIMEZONE, Config, PatientConfig
 from nicu.derive import brady, followups, glucose, growthnote, growthstd
 from nicu.derive.age import age_info
 from nicu.derive.feeding import feeding_card, latest_bottles
+from nicu.derive.feedplan import order_minutes
 from nicu.derive.growth import Point, daily_points, gain_g_per_kg_day, growth
 from nicu.derive.pathhome import path_home
+from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import local_day
 from nicu.derive.timeutil import today as local_today
 from nicu.derive.visits import NAIVE_NOW, aware_utc, last_seen
@@ -30,6 +33,7 @@ NEVER = "never"
 TAG_NOTE = "from note"
 TAG_MEASURED = "measured"
 NEW_RESULTS_WINDOW = timedelta(hours=24)  # a lab first seen within this is "new"
+INTAKE_DAY_START = timedelta(hours=7)  # the unit's intake tables run 7 AM to 7 AM
 FEED_INTERVAL_HOURS = 3.0  # when no order states one
 INTAKE_OLD_AFTER = timedelta(hours=36)  # notes state intake about once a day
 PREVIEW_CHARS = 200
@@ -558,11 +562,17 @@ def _weight_when(g, now: datetime, tz: str) -> str:
     return ("weighed " if g.latest.source == "api" else "in a note ") + fmt_when(at, now, tz)
 
 
+def _intake_day(at: datetime, tz: str) -> date:
+    """The day a 24 h intake total covers: the last one that ran 7 AM to 7 AM before the note."""
+    return (at.astimezone(ZoneInfo(tz)).replace(tzinfo=None) - INTAKE_DAY_START).date() - timedelta(days=1)
+
+
 def _intake_when(at_iso: str, now: datetime, tz: str) -> str:
-    """Which note a 24 h intake total is from; the hours it covers end some time before that."""
+    """The hours a 24 h intake total covers."""
     at = _parse(at_iso)
-    word = "older note" if now - at > INTAKE_OLD_AFTER else "note"
-    return f"{word} {fmt_when(at, now, tz)}"
+    end = _intake_day(at, tz) + timedelta(days=1)
+    old = f", older note {fmt_when(at, now, tz)}" if now - at > INTAKE_OLD_AFTER else ""
+    return f"24 h to 7 AM {end:%a}{old}"
 
 
 def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
@@ -571,7 +581,7 @@ def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
     card = feeding_card(conn, key, "", now)
     n, f, o = card.intake, card.latest_feed, card.order
     if n is not None and n.total_ml is not None:
-        sub = f"24 h total, {_intake_when(n.at, now, tz)}"
+        sub = _intake_when(n.at, now, tz)
         if n.ml_per_kg is not None:
             sub += f" \u00b7 {_num(n.ml_per_kg)} mL/kg/day"
         return f"{_num(n.total_ml)} mL", sub
@@ -600,6 +610,11 @@ def _per_feed(conn, key: str, now: datetime) -> str:
 
 def _bottle_list(b) -> str:
     return ", ".join(_num(v) for v in b.volumes)
+
+
+def _before_that(b) -> str:
+    amounts = f" ({_bottle_list(b)})" if len(b.volumes) > 1 else ""
+    return f"the shift before {_num(b.total_ml)} mL{amounts}"
 
 
 def _bottles_short(conn, key: str, now: datetime) -> str:
@@ -642,7 +657,12 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
         if o.volume_ml is not None:
             vol = f"{_num(o.volume_ml)} mL"
             if o.duration_min is not None:
-                vol += f" over {_num(o.duration_min)} min"
+                plan = order_minutes(conn, key, tz, now, o.doc_id, o.duration_min)
+                if plan is None:
+                    vol += f" over {_num(o.duration_min)} min"
+                else:
+                    vol += (f" over {_num(plan.minutes)} min (plan {plan.day:%b} {plan.day.day}; "
+                            f"the order still says {_num(o.duration_min)})")
             bits.append(vol)
         if o.route and o.route != "not_stated":
             bits.append(o.route.replace("_", " "))
@@ -650,9 +670,11 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
             bits.append(f"{_num(o.cal_per_oz)} cal/oz")
         order = "ordered " + (", ".join(bits) if bits else "(details not stated)")
     f = card.latest_feed
-    b = latest_bottles(conn, key, now)
+    b = latest_bottles(conn, key, now, tz)
     if b is not None:
         feed = f"{_bottles_short(conn, key, now)}, note {fmt_when(_parse(b.at), now, tz)}"
+        if b.earlier is not None:
+            feed += f"; {_before_that(b.earlier)}"
     elif f is not None and f.volume_ml is not None:
         feed = f"last feed {_num(f.volume_ml)} mL"
         if f.duration_min is not None:
@@ -661,7 +683,7 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
             feed += f", {f.route.replace('_', ' ')}"
     n = card.intake
     if n is not None and n.total_ml is not None:
-        intake = f"intake {_num(n.total_ml)} mL in 24 h"
+        intake = f"intake {_num(n.total_ml)} mL"
         if n.ml_per_kg is not None:
             intake += f" ({_num(n.ml_per_kg)} mL/kg/day)"
         intake += f", {_intake_when(n.at, now, tz)}"
@@ -716,6 +738,9 @@ BRADY_NOT_TODAY = "Not in notes today"
 LATER_OCCASIONAL = "later notes mention occasional events"
 BRADY_NOT_YET = "Not in notes yet"
 BRADY_PARTIAL_VALUE = "None noted"
+_SEVEN_TO_SEVEN = re.compile(r"\b7\s*am?\s*(?:-|to)\s*7\s*am?\b", re.IGNORECASE)
+_CARRY_ON = re.compile(r"(?:continues?|remains?)\b")  # a plan or state that goes on, not an event
+OVERNIGHT = "overnight shift, 7 PM to 7 AM"
 
 
 def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
@@ -742,6 +767,8 @@ def brady_display(t, has_data: bool) -> tuple[str, str, bool]:
     sub = ""
     if day not in (brady.TEXT_NOT_STATED, today):
         sub = "last 24 h: " + (BRADY_PARTIAL_VALUE.lower() if day == brady.TEXT_NONE_PARTIAL else day)
+    if t.today_overnight:
+        sub = OVERNIGHT + (f" \u00b7 {sub}" if sub else "")
     return value, sub, partial
 
 
@@ -794,6 +821,8 @@ def _brady_full(conn, key: str, tz: str, now: datetime):
     }.get(t.today_text, t.today_text)
     if _at_least(t):
         today = f"at least {today}"
+    if t.today_overnight:
+        today += ", overnight shift (7 PM to 7 AM)"
     needed = _brady_help(t)
     text = f"Events today: {today}" + (f", {needed}" if needed else "")
     if t.since_last_text:
@@ -889,11 +918,37 @@ def _notable_text(conn, key: str, tz: str, now: datetime) -> str:
 
 
 def _notable(conn, key: str, tz: str, now: datetime) -> tuple[str, str]:
-    """What the newest notable statement says, in the note's words: a category alone ("New
-    diagnosis mentioned") would alarm without informing."""
-    r = _latest_row(
-        conn, "SELECT doc_id, at, quote FROM note_events WHERE patient_key=? "
-        "AND category IS NOT NULL AND TRIM(COALESCE(quote,''))<>''", key, now)  # fmt: skip
+    """The newest notable statement, in the note's words: a category alone ("New diagnosis
+    mentioned") would alarm without informing. Doctors' notes repeat the same lines for days, so
+    only a line no earlier note has counts, and a diagnosis only until its author's next note
+    drops it."""
+    events = []
+    for e in conn.execute(
+        "SELECT e.doc_id, e.at, e.quote, e.category, v.role FROM note_events e "
+        "LEFT JOIN visits v USING (patient_key, doc_id) WHERE patient_key=? AND category IS NOT NULL "
+        "AND TRIM(COALESCE(quote,''))<>'' ORDER BY e.rowid", (key,)):  # fmt: skip
+        at = _parse(e["at"])
+        if at is not None and at <= now:
+            events.append((at, normalize_quote(e["quote"]), e))
+    notes = [
+        (_parse(n["written_at"]), n["role"], normalize_quote(html.unescape(n["text"] or "")))
+        for n in conn.execute(
+            "SELECT n.written_at, n.text, v.role FROM notes n LEFT JOIN visits v USING (patient_key, doc_id) "
+            "WHERE patient_key=?", (key,))
+    ] if events else []  # fmt: skip
+
+    def is_news(at: datetime, words: str, e) -> bool:
+        if _CARRY_ON.match(words):
+            return False
+        if any(a < at and w == words for a, w, _ in events):
+            return False
+        if any(a is not None and a < at and words in text for a, _, text in notes):
+            return False
+        return e["category"] != "new_diagnosis" or not any(
+            a is not None and at < a <= now and role == e["role"] and words not in text for a, role, text in notes)
+
+    r = next((e for at, words, e in sorted(events, key=lambda x: (x[0], x[2]["doc_id"]), reverse=True)
+              if is_news(at, words, e)), None)
     if r is None:
         return NOT_STATED, ""
     return f"{_quote_text(r['quote']).rstrip('.')}, {fmt_when(_parse(r['at']), now, tz)}", r["doc_id"]
@@ -1083,7 +1138,7 @@ def build_overview(conn: sqlite3.Connection, cfg: Config, now: datetime) -> Over
 
 
 def _intake_series(conn, key: str, tz: str, now: datetime) -> list[tuple[date, float]]:
-    """Total mL per local day from the notes' intake rows (the latest row of each day)."""
+    """Total mL per covered day (7 AM to 7 AM), from the latest intake row about each."""
     best: dict[date, tuple[tuple, float]] = {}
     for r in conn.execute(
         "SELECT total_ml, at, doc_id, rowid AS rid FROM intakes "
@@ -1091,7 +1146,7 @@ def _intake_series(conn, key: str, tz: str, now: datetime) -> list[tuple[date, f
         at = _parse(r["at"])
         if at is None or at > now:
             continue
-        day, rank = local_day(at.isoformat(), tz), (at, r["doc_id"], r["rid"])
+        day, rank = _intake_day(at, tz), (at, r["doc_id"], r["rid"])
         if day not in best or rank > best[day][0]:
             best[day] = (rank, float(r["total_ml"]))
     return [(d, best[d][1]) for d in sorted(best)]
@@ -1297,15 +1352,18 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
         if p.oral.volume_ml is not None:
             parts.append(f"{_num(p.oral.volume_ml)} mL")
         span = {"24h": "24 h total, ", "shift": "one shift, "}.get(p.oral.period, "")
+        if p.oral.period == "24h" and _SEVEN_TO_SEVEN.search(p.oral.quote):
+            span = f"{_intake_when(p.oral.at, now, tz)}, "
         oral = StepVM("By mouth", " \u00b7 ".join(parts), span + note(p.oral.at),
                       p.oral_percents if len(p.oral_percents) > 1 else [])
     today = local_today(now, tz)
     dated = sorted((i for i in items if i.due and _due_text(i.due, today)), key=lambda i: i.due.day)
     coming = ", ".join(dict.fromkeys(f"{i.label} {_due_text(i.due, today)}" for i in dated))
-    b = latest_bottles(conn, key, now)
+    b = latest_bottles(conn, key, now, tz)
     bottles = [] if b is None else [
         StepVM("Latest bottles", f"{_num(b.total_ml)} mL",
-               (f"{_bottle_list(b)}, " if len(b.volumes) > 1 else "") + note(b.at))
+               (f"{_bottle_list(b)}, " if len(b.volumes) > 1 else "") + note(b.at)
+               + (f"; {_before_that(b.earlier)}" if b.earlier else ""))
     ]
     return [oral, *bottles, status("Bed", p.crib), status("Caffeine", p.caffeine),
             _last_brady(conn, key, tz, now), *_last_help(conn, key, tz, now),
@@ -1443,7 +1501,7 @@ def build_detail(
                 for d, ml in intake_series[-7:]
             ],
             intake_caption=(
-                "Last 7 days with a stated total, oldest first: "
+                "Each day runs 7 AM to 7 AM. Last 7 with a stated total, oldest first: "
                 + ", ".join(_num(round(ml)) for _, ml in intake_series[-7:])
                 + " mL"
                 if intake_series

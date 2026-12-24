@@ -175,6 +175,7 @@ class BradyTracker:
     uncounted_7d: set[date] = field(default_factory=set)  # days with events that have no count
     last_helped_day: date | None = None
     unclear_7d: set[date] = field(default_factory=set)  # days with events over an unclear or long period
+    today_overnight: bool = False  # today's count comes only from night-shift nurse notes
     undatable_rows: int = 0  # event rows whose event_date_text gave no usable date
 
 
@@ -321,6 +322,9 @@ def none_scope(quote: str) -> tuple[bool, bool, bool]:
     day = bool(_RE_DAY_SHIFT.search(quote))
     night = bool(_RE_NIGHT_SHIFT.search(quote))
     return day or night or bool(_RE_OTHER_SCOPE.search(quote)), day, night
+
+
+_RE_OWN_SHIFT = re.compile(r"(?:during\s+|over\s+)?(?:this\s+|the\s+|my\s+)?shift", re.IGNORECASE)
 
 
 @dataclass
@@ -486,6 +490,17 @@ def _counted(r: _Row) -> bool:
     return not r.excluded
 
 
+def _own_shift(period_text: str | None) -> bool:
+    return period_text is None or bool(_RE_OWN_SHIFT.fullmatch(period_text.strip()))
+
+
+def _overnight(rows: list[_Row]) -> bool:
+    counted = [r for r in rows if _counted(r)]
+    return bool(counted) and all(
+        r.note.shift is not None and r.note.shift[1] == "night" and not r.dated and not r.has_time
+        for r in counted)
+
+
 def _shift_sum(rows: list[_Row]) -> int:
     """The largest count of each nursing shift, added up: separate shifts report separate events.
 
@@ -495,7 +510,7 @@ def _shift_sum(rows: list[_Row]) -> int:
     seen: dict[str, tuple[date, str]] = {}
     for r in sorted(rows, key=lambda r: r.note.written):
         shift = r.note.shift
-        if shift is None or r.count is None or r.dated or r.has_time or r.info[3] is not None:
+        if shift is None or r.count is None or r.dated or r.has_time or not _own_shift(r.info[3]):
             continue
         if seen.setdefault(r.quote, shift) != shift:
             continue
@@ -650,6 +665,7 @@ def tracker(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Brady
         uncounted_7d={r.day for r in rows if r.count is None and _counted(r) and r.day in flags},
         last_helped_day=max((r.day for r in rows if r.helped and _counted(r)), default=None),
         unclear_7d={r.day for r in rows if not _counted(r) and r.day in flags},
+        today_overnight=t_flag == FLAG_COUNT and _overnight(rows_by_day.get(today, [])),
         undatable_rows=undatable,
     )
 

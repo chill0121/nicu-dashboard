@@ -46,11 +46,11 @@ def test_weight_known_only_from_a_note_does_not_claim_a_weigh_in_time(empty):
     assert c.weight_when_text.startswith("in a note yesterday")
 
 
-def test_intake_says_which_note_it_is_from(empty):
+def test_intake_says_which_hours_it_covers(empty):
     conn, cfg = empty
     add_intake(conn, NOW - timedelta(hours=27))
     c = build_overview(conn, cfg, NOW).cards[0]
-    assert c.feed_tile_sub.startswith("24 h total, note yesterday")
+    assert c.feed_tile_sub.startswith("24 h to 7 AM ")
     for path in ("/", "/patient/twin_a"):
         assert "in the last 24 h" not in text_of(get(conn, cfg, path).text)
 
@@ -59,7 +59,7 @@ def test_intake_older_than_36_hours_is_called_older(empty):
     conn, cfg = empty
     add_intake(conn, NOW - timedelta(hours=60))
     c = build_overview(conn, cfg, NOW).cards[0]
-    assert c.feed_tile_sub.startswith("24 h total, older note")
+    assert c.feed_tile_sub.startswith("24 h to 7 AM ") and "older note" in c.feed_tile_sub
 
 
 def test_feeding_tile_shows_the_average_per_feed_beside_the_24_h_total(empty):
