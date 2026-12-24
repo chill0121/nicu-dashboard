@@ -14,7 +14,7 @@ These principles govern every page of the dashboard. The audience is a parent re
 Source: the project's calm clinical lens (spec section 6.11): scannable at 3 AM, red reserved for follow-ups, no alarm styling for normal values.
 
 1. Red or alert color (`--color-alert`, `--color-alert-bg`) appears only on follow-up items and lab-flagged values.
-2. Normal values are never colored: no green "good" state, no tinted backgrounds on in-range numbers.
+2. Normal values are never colored: no green "good" state, no tinted backgrounds on in-range numbers. One explicit exception, chosen by the parent: the weight-change arrow (green up, red down) on the overview tile and key facts; see `palette.md`, "Names round".
 3. Nothing blinks, pulses, animates continuously or auto-scrolls.
 4. An empty follow-up list reads exactly "Nothing flagged. The care team is the authority."
 5. Wording is plain and neutral: no exclamation marks, no alarm words, no emoji used as status.
