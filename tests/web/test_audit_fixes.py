@@ -105,3 +105,13 @@ def test_a_plan_to_carry_on_is_not_an_event(empty):
     event(conn, "a", at(-2, 9), "dietitian", "Vitamin dose changed")
     event(conn, "b", at(-1, 9), "physician_neonatology", "- Continue vitamins, changed on 9/9")
     assert build_overview(conn, cfg, NOW).cards[0].notable_text.startswith("Vitamin dose changed")
+
+
+def test_bottles_written_as_percentages_are_shown_as_worked_out(empty):
+    conn, cfg = empty
+    put(conn, "feeding_orders", doc_id="o", at=at(-1, 9), volume_ml=40, route="tube")
+    note(conn, "n", at(0, 5, 30), "nurse", "PO attempts x 3; intake of 50%, 25%, & 80%.")
+    words = "about 62 mL (50%, 25%, 80% of 40 mL feeds)"
+    assert build_overview(conn, cfg, NOW).cards[0].feeding_text.count(f"bottles {words}") == 1
+    put(conn, "feeds", doc_id="s", at=at(0, 9, 5), volume_ml=17, route="not_stated", quote="Bottle 17 mL")
+    assert f"the shift before {words}" in text_of(section(conn, cfg)[1])

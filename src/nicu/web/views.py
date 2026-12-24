@@ -587,8 +587,8 @@ def _feed_tile(conn, key: str, now: datetime, tz: str) -> tuple[str, str]:
         return f"{_num(n.total_ml)} mL", sub
     b = latest_bottles(conn, key, now)
     if b is not None:  # the part taken by mouth, not a whole feed
-        many = len(b.volumes) > 1
-        return f"{_num(b.total_ml)} mL", f"latest bottles ({_bottle_list(b)})" if many else "latest bottle"
+        word = "latest bottle" if len(b.volumes) == 1 else "latest bottles"
+        return _bottle_total(b), word + (f" ({_bottle_list(b)})" if _itemized(b) else "")
     if f is not None and f.volume_ml is not None:
         route = f" {f.route.replace('_', ' ')}" if f.route and f.route != "not_stated" else ""
         return f"{_num(f.volume_ml)} mL", f"last feed{route}"
@@ -608,22 +608,32 @@ def _per_feed(conn, key: str, now: datetime) -> str:
     return f"about {round(card.intake.total_ml * hours / 24)} mL per feed"
 
 
+def _bottle_total(b) -> str:
+    return f"about {round(b.total_ml)} mL" if b.percents else f"{_num(b.total_ml)} mL"
+
+
 def _bottle_list(b) -> str:
+    if b.percents:
+        feeds = "feeds" if len(b.percents) > 1 else "feed"
+        return ", ".join(f"{_num(p)}%" for p in b.percents) + f" of {_num(b.feed_ml)} mL {feeds}"
     return ", ".join(_num(v) for v in b.volumes)
 
 
+def _itemized(b) -> bool:
+    return len(b.volumes) > 1 or bool(b.percents)
+
+
 def _before_that(b) -> str:
-    amounts = f" ({_bottle_list(b)})" if len(b.volumes) > 1 else ""
-    return f"the shift before {_num(b.total_ml)} mL{amounts}"
+    amounts = f" ({_bottle_list(b)})" if _itemized(b) else ""
+    return f"the shift before {_bottle_total(b)}{amounts}"
 
 
 def _bottles_short(conn, key: str, now: datetime) -> str:
     b = latest_bottles(conn, key, now)
     if b is None:
         return ""
-    if len(b.volumes) == 1:
-        return f"bottle {_num(b.total_ml)} mL"
-    return f"bottles {_num(b.total_ml)} mL ({_bottle_list(b)})"
+    word = "bottle" if len(b.volumes) == 1 else "bottles"
+    return f"{word} {_bottle_total(b)}" + (f" ({_bottle_list(b)})" if _itemized(b) else "")
 
 
 def _length_head(g) -> tuple[str, str]:
@@ -1361,8 +1371,8 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
     coming = ", ".join(dict.fromkeys(f"{i.label} {_due_text(i.due, today)}" for i in dated))
     b = latest_bottles(conn, key, now, tz)
     bottles = [] if b is None else [
-        StepVM("Latest bottles", f"{_num(b.total_ml)} mL",
-               (f"{_bottle_list(b)}, " if len(b.volumes) > 1 else "") + note(b.at)
+        StepVM("Latest bottles", _bottle_total(b),
+               (f"{_bottle_list(b)}, " if _itemized(b) else "") + note(b.at)
                + (f"; {_before_that(b.earlier)}" if b.earlier else ""))
     ]
     return [oral, *bottles, status("Bed", p.crib), status("Caffeine", p.caffeine),

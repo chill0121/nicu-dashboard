@@ -558,3 +558,4 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Bottles:** "26, 33, & 12 mls" gives three amounts. When the newest note is from a later shift, the bottles of the shift before are shown beside it.
 - **Bradycardia:** a count that comes only from the night shift says so, because it can include the evening before.
 - **Latest notable event** skips lines an earlier note already had, and a diagnosis its author's next note no longer mentions.
+- **Bottles written as percentages** ("PO attempts x 3; intake of 50%, 25%, & 80%") are worked out from the feed size ordered when the nurse wrote the note, and shown as "about" with the percentages. Only a note that counts the attempts and gives one percentage for each qualifies; shift and daily averages never do.

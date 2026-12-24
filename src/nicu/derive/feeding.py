@@ -16,7 +16,7 @@ ORDER_MAX_AGE before `now` is not current (order None).
 
 import re
 import sqlite3
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -30,6 +30,9 @@ _OTHER_AMOUNT = re.compile(r"\bof\b|gavage|tube|\bng\b|\bog\b|remain|total|goal|
 _NUM = re.compile(r"\d+(?:\.\d+)?")
 _ML = re.compile(r"(?<![\d/.a-z])\d+(?:\.\d+)?(?:\s*(?:,\s*(?:&|and\b)?|&|and\b)\s*\d+(?:\.\d+)?)*\s*mls?\b",
                  re.IGNORECASE)
+# "PO attempts x 3; intake of 50%, 25%, & 80%": one percentage of the ordered feed per bottle.
+_PERCENTS = re.compile(r"\d+(?:\.\d+)?\s*%(?:\s*(?:,\s*(?:&|and\b)?|&|and\b)\s*\d+(?:\.\d+)?\s*%)*")
+_ATTEMPTS = re.compile(r"\battempt(?:s|ed)?\s*x\s*(\d+)\b", re.IGNORECASE)
 SHIFT_START = timedelta(hours=7, minutes=30)  # between the end of a shift and the first notes of the next
 BOTTLES_MAX_AGE = timedelta(hours=24)
 
@@ -100,6 +103,8 @@ class Bottles:
     volumes: list[float]
     at: str
     doc_id: str
+    percents: list[float] = field(default_factory=list)  # as written, when the mL are worked out
+    feed_ml: float | None = None  # the ordered feed they are percentages of
     earlier: "Bottles | None" = None  # the shift before, when its bottles are separate ones
 
     @property
@@ -168,6 +173,43 @@ def _shift_no(at: datetime, tz: str) -> tuple[date, int]:
     return here.date(), here.hour // 12
 
 
+def bottle_percents(text: str) -> list[float]:
+    """The percentage of each bottle, only when the sentence counts the attempts and gives one for
+    each. A share of a shift or a day ("9% in 12 hours") is not a bottle."""
+    for sentence in re.split(r"\.(?=\s|$)|\n", text):
+        tries, listed = _ATTEMPTS.search(sentence), _PERCENTS.findall(sentence)
+        if tries is None or len(listed) != 1 or not _BOTTLE_WORDS.search(sentence):
+            continue
+        found = [float(n) for n in _NUM.findall(listed[0])]
+        if len(found) == int(tries[1]) and max(found) <= 100 and any(found):
+            return found
+    return []
+
+
+def _percent_bottles(conn: sqlite3.Connection, key: str, now: datetime) -> dict[tuple[datetime, str, str], Bottles]:
+    """Nurse notes of the last 24 hours that give their bottles as percentages of the feed ordered
+    when the note was written."""
+    out = {}
+    for r in conn.execute(
+        "SELECT n.doc_id, n.written_at AS at, n.text FROM notes n JOIN visits v USING (patient_key, doc_id)"
+        " WHERE patient_key=? AND v.role='nurse' AND n.text LIKE '%attempt%'", (key,)
+    ):
+        at = _instant(r["at"])
+        if at is None or not now - BOTTLES_MAX_AGE <= at <= now:
+            continue
+        percents = bottle_percents(r["text"])
+        sizes = [
+            (when, float(o["volume_ml"])) for o in conn.execute(
+                "SELECT at, volume_ml FROM feeding_orders WHERE patient_key=? AND volume_ml IS NOT NULL", (key,))
+            if (when := _instant(o["at"])) is not None and at - ORDER_MAX_AGE <= when <= at
+        ]
+        if percents and sizes:
+            ml = max(sizes)[1]
+            out[(at, r["doc_id"], r["at"])] = Bottles(
+                [ml * p / 100 for p in percents], r["at"], r["doc_id"], percents, ml)
+    return out
+
+
 def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime, tz: str | None = None) -> Bottles | None:
     """The bottles of the newest note that states any, if written in the last 24 hours. Amounts of
     different notes are never added: a therapist and a nurse often describe the same bottle.
@@ -186,23 +228,27 @@ def latest_bottles(conn: sqlite3.Connection, key: str, now: datetime, tz: str | 
         if at is None or not now - BOTTLES_MAX_AGE <= at <= now or not is_bottle(r["route"], r["quote"]):
             continue
         by_note.setdefault((at, r["doc_id"], r["at"]), {}).setdefault(r["quote"] or "", []).append(r["volume_ml"])
-    if not by_note:
+    worked_out = _percent_bottles(conn, key, now)
+    notes = {*by_note, *worked_out}
+    if not notes:
         return None
 
     def read(note) -> Bottles:
+        if note not in by_note:
+            return worked_out[note]
         volumes: list[float] = []
         for quote, stored in by_note[note].items():
             said = _amounts(quote)
             volumes += said if set(stored) <= set(said) and not _OTHER_AMOUNT.search(quote) else stored
         return Bottles(volumes, note[2], note[1])
 
-    newest = max(by_note)
+    newest = max(notes)
     latest = read(newest)
     if tz is not None:
-        shift = {n: _shift_no(n[0], tz) for n in by_note}
+        shift = {n: _shift_no(n[0], tz) for n in notes}
         before = max((s for s in shift.values() if s < shift[newest]), default=None)
         if before is not None:
-            found = [read(n) for n in sorted(by_note) if shift[n] == before]
+            found = [read(n) for n in sorted(notes) if shift[n] == before]
             latest = replace(latest, earlier=max(found, key=lambda b: b.total_ml))
     return latest
 
