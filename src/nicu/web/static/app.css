@@ -424,6 +424,10 @@ a.tag::after { content: ""; position: absolute; inset: -12px -6px; }
 .chart svg, .strip svg, .spark svg, .lab-spark svg { color: var(--subject, var(--color-primary)); }
 .axis { fill: var(--color-muted); }
 .share-num { fill: var(--color-text); paint-order: stroke; stroke: var(--color-bg); stroke-width: 4px; }
+/* The 80% milestone: dashed, with an edge in the page colour so it also shows on a filled bar. */
+.goal { stroke: var(--color-text); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.goal-edge { stroke: var(--color-bg); stroke-width: 4; }
+.mouth-bars .goal-edge { stroke-width: 3; }
 .share svg { display: block; max-width: 100%; height: auto; }
 /* The share by mouth leads an overview tile, across its full width: as large as the weight. */
 .tile .stats:has(.subj-mouth) { grid-template-areas: "m m" "w f" "r b"; }

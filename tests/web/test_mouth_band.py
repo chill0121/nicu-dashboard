@@ -2,7 +2,7 @@
 """The share by mouth leads each overview tile (invented data only)."""
 import re
 
-from nicu.web.charts import share_bars
+from nicu.web.charts import share_bars, share_strip
 from nicu.web.views import build_overview
 from tests.web.test_audit_fixes import at
 from tests.web.test_latest_shift import nurse, rough
@@ -79,3 +79,22 @@ def test_the_band_has_the_first_row_of_the_grid_at_every_width():
     css = " ".join((__import__("pathlib").Path("src/nicu/web/static/app.css")).read_text().split())
     assert '.tile .stats:has(.subj-mouth) { grid-template-areas: "m m" "w f" "r b"; }' in css
     assert css.count('.tile .stats:has(.subj-mouth)') == 2 and '"m" "w" "f" "r" "b"' in css
+
+
+def test_both_charts_mark_80_percent_over_the_bars_and_under_the_numbers():
+    marks = [("Mon", 40.0, "a"), ("Tue", 80.0, "b"), ("Wed", 95.0, "c")]
+    for svg in (share_bars(marks), share_strip(marks)):
+        line = re.search(r'<line class="goal"[^>]*y1="([\d.]+)"[^>]*y2="([\d.]+)"', svg)
+        tops = re.findall(r'<rect class="bar"[^>]* y="([\d.]+)"', svg)
+        assert line[1] == line[2] == tops[1]  # an 80% bar just reaches it
+        assert ">80%<" in svg and "milestone line at 80%" in svg
+        assert svg.rindex("<rect") < line.start() < svg.index("share-num")
+
+
+def test_the_twin_page_says_what_the_line_is(empty):
+    conn, cfg = empty
+    conn.execute("INSERT INTO visits VALUES ('twin_a','d1',?,'nurse')", (at(-1, 14),))
+    share(conn, 2, 12)
+    share(conn, 1, 30)
+    assert "Dashed line: 80%, a few days at or above it is the milestone for removing the feeding tube." in (
+        " ".join(text_of(get(conn, cfg, "/patient/twin_a").text).split()))

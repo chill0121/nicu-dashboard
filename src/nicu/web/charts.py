@@ -429,28 +429,43 @@ def day_marks(days: list[tuple[str, int | None, str, str]], top: float | None = 
     return _svg(width, height, label, "".join(parts))
 
 
+SHARE_GOAL = 80  # percent by mouth: the NICU's milestone, held for a few days, for removing the feeding tube
+
+
+def _share_svg(days, *, left: int, right: int, slot: int, bar_w: int, top: int, base: int, bottom: int,
+               under: str, track: bool, on_top: bool, goal_label: str) -> str:
+    """Bars on a fixed 0 to 100% scale, then the goal line over them, then the numbers over both."""
+    def y_of(v: float) -> float:
+        return base - min(max(v, 0), 100) / 100 * (base - top)
+
+    end = left + slot * max(len(days), 1)
+    bars, texts, goal = [], [], y_of(SHARE_GOAL)
+    for i, (lab, v, title) in enumerate(days):
+        cx, y, text = left + slot * i + slot / 2, float(base), "\u2013"
+        if v is not None:
+            y = y_of(v)
+            box = f'x="{cx - bar_w / 2:.1f}" width="{bar_w}" fill="currentColor"'
+            back = f'<rect class="track" {box} y="{top}" height="{base - top}" opacity="0.16"/>' if track else ""
+            bars.append(f"<g><title>{escape(title)}</title>{back}"
+                        f'<rect class="bar" {box} y="{y:.1f}" height="{base - y:.1f}"/></g>')
+            text = _fmt(round(v) if 1 <= v <= 99 else v) + ("" if track else "%")
+        bold = ' font-weight="700"' if track and i == len(days) - 1 else ""
+        for cls, ty, words in (("axis share-num", (top if on_top else y) - 5, text), ("axis", base + bottom, lab)):
+            texts.append(f'<text class="{cls}" x="{cx:.1f}" y="{ty:.1f}" text-anchor="middle" font-size="13"{bold} '
+                         f'fill="currentColor">{escape(words)}</text>')
+    at = f'x1="{left}" y1="{goal:.1f}" x2="{end}" y2="{goal:.1f}"'
+    line = f'<line class="goal-edge" {at}/><line class="goal" {at}/>{goal_label.format(y=goal + 4, end=end)}'
+    label = ("Share by mouth: " + "; ".join(t for _, _, t in days) + f"; milestone line at {SHARE_GOAL}%"
+             if days else "No data")
+    return _svg(end + right, base + bottom + 5, label, under + "".join(bars) + line + "".join(texts))
+
+
 def share_bars(days: list[tuple[str, float | None, str]]) -> str:
     """The same days as share_strip, small enough for a tile: each bar on a track that is 100%."""
-    slot, bar_w, top, base = 32, 20, 18, 66
-    parts = []
-    for i, (lab, v, title) in enumerate(days):
-        cx, mark, text = slot * i + slot / 2, "", "\u2013"
-        if v is not None:
-            h = min(max(v, 0), 100) / 100 * (base - top)
-            box = f'x="{cx - bar_w / 2:.1f}" width="{bar_w}" fill="currentColor"'
-            mark = (f'<rect class="track" {box} y="{top}" height="{base - top}" opacity="0.16"/>'
-                    f'<rect class="bar" {box} y="{base - h:.1f}" height="{h:.1f}"/>')
-            text = _fmt(round(v) if 1 <= v <= 99 else v)
-        newest = ' font-weight="700"' if i == len(days) - 1 else ""
-        parts.append(
-            f"<g><title>{escape(title)}</title>{mark}"
-            f'<text class="axis" x="{cx:.1f}" y="{top - 5}" text-anchor="middle" font-size="13"{newest} '
-            f'fill="currentColor">{text}</text>'
-            f'<text class="axis" x="{cx:.1f}" y="{base + 15}" text-anchor="middle" font-size="13"{newest} '
-            f'fill="currentColor">{escape(lab)}</text></g>'
-        )
-    label = "Share by mouth: " + "; ".join(t for _, _, t in days) if days else "No data"
-    return _svg(slot * max(len(days), 1), base + 20, label, "".join(parts))
+    return _share_svg(
+        days, left=0, right=36, slot=32, bar_w=20, top=18, base=66, bottom=15, under="", track=True, on_top=True,
+        goal_label='<text class="axis" x="{end}" y="{y:.1f}" dx="3" font-size="13" fill="currentColor">'
+                   f"{SHARE_GOAL}%</text>")
 
 
 def share_strip(days: list[tuple[str, float | None, str]]) -> str:
@@ -458,31 +473,18 @@ def share_strip(days: list[tuple[str, float | None, str]]) -> str:
 
     None is a dash, never a zero. The bars keep their width whatever the number of days.
     """
-    left, slot, bar_w, top, base = 40, 42, 26, 20, 120
-    width, height = left + slot * max(len(days), 1) + 4, 142
-    parts = [
-        f'<line class="axis-line grid" x1="{left}" y1="{y}" x2="{width}" y2="{y}" opacity="0.35"/>'
-        f'<text class="axis" x="{left - 5}" y="{y + 4}" text-anchor="end" font-size="13" '
-        f'fill="currentColor">{pct}%</text>'
-        for pct, y in ((100, top), (50, (top + base) // 2), (0, base))
-    ]
-    for i, (lab, v, title) in enumerate(days):
-        cx = left + slot * i + slot / 2
-        mark, y, text = "", base, "\u2013"
-        if v is not None:
-            h = min(max(v, 0), 100) / 100 * (base - top)
-            y = base - h
-            mark = f'<rect x="{cx - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w}" height="{h:.1f}" fill="currentColor"/>'
-            text = f"{_fmt(round(v) if 1 <= v <= 99 else v)}%"
-        parts.append(
-            f"<g><title>{escape(title)}</title>{mark}"
-            f'<text class="axis share-num" x="{cx:.1f}" y="{y - 5:.1f}" text-anchor="middle" font-size="13" '
-            f'fill="currentColor">{text}</text>'
-            f'<text class="axis" x="{cx:.1f}" y="{base + 17}" text-anchor="middle" font-size="13" '
-            f'fill="currentColor">{escape(lab)}</text></g>'
-        )
-    label = "Share by mouth: " + "; ".join(t for _, _, t in days) if days else "No data"
-    return _svg(width, height, label, "".join(parts))
+    left, slot, top, base = 40, 42, 20, 120
+    width = left + slot * max(len(days), 1) + 4
+
+    def tick(pct: int, y: float) -> str:
+        return (f'<text class="axis" x="{left - 5}" y="{y + 4:.1f}" text-anchor="end" font-size="13" '
+                f'fill="currentColor">{pct}%</text>')
+    under = "".join(
+        f'<line class="axis-line grid" x1="{left}" y1="{y}" x2="{width}" y2="{y}" opacity="0.35"/>' + tick(pct, y)
+        for pct, y in ((100, top), (50, (top + base) // 2), (0, base)))
+    goal = tick(SHARE_GOAL, base - SHARE_GOAL / 100 * (base - top))
+    return _share_svg(days, left=left, right=4, slot=slot, bar_w=26, top=top, base=base, bottom=17, under=under,
+                      track=False, on_top=False, goal_label=goal)
 
 
 # --- Design round 6: both twins on one pair of axes -------------------------------------------
