@@ -7,6 +7,10 @@ percent by mouth per local day over the last 7 days, whole-day totals only.
 Bed and caffeine come from doctors' and nurses' notes when any state them: therapists' notes
 carry copied background that can be days old. A percent by mouth is preferred to a newer
 total in mL alone, as long as it is recent (PERCENT_KEEP).
+
+The share of a day comes from the best source there is: the doctors' intake table (mL by mouth
+of mL given), then a stated 24 h percentage, then a line without a period ("~50% PO"), which is
+rounded, repeated for days and therefore only "about".
 """
 
 import re
@@ -16,6 +20,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from nicu.derive.brady import parse_event_date
+from nicu.derive.intaketable import tables
 from nicu.derive.timeutil import local_day, today
 from nicu.derive.visits import NAIVE_NOTE_TIME, NAIVE_NOW, aware_utc
 
@@ -43,6 +48,7 @@ class Oral:
     at: str
     doc_id: str
     quote: str = field(default="", repr=False)
+    day: date | None = None  # the 7 AM to 7 AM day of an intake table
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,7 @@ class PathHome:
     caffeine: Status | None = None
     oral_percents: list[float] = field(default_factory=list)  # oldest first
     share_days: list[tuple[date, float | None]] = field(default_factory=list)  # see share_week
+    share_about: frozenset[date] = frozenset()  # days that only have a rounded line
     share_week_ago: float | None = None  # the share exactly 7 days before the newest one
 
 
@@ -93,6 +100,17 @@ def share_week(shares: dict[date, float], now_day: date) -> list[tuple[date, flo
     return found if any(p is not None for _, p in found) else []
 
 
+def _best_day(stated: list[sqlite3.Row], table: dict, tz: str) -> Oral | None:
+    """The newest day with an exact share: from the table, else as a note states it."""
+    said = [r for r in stated if r["percent"] is not None]
+    r = said[-1] if said else None
+    day = max(table, default=None)
+    if day is not None and (r is None or covered_day(r["at"], tz, r["quote"] or "") <= day):
+        t = table[day]
+        return Oral(t.by_mouth_ml, t.percent, "24h", t.at, t.doc_id, day=day)
+    return None if r is None else Oral(r["volume_ml"], r["percent"], "24h", r["at"], r["doc_id"], r["quote"] or "")
+
+
 def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> PathHome:
     now = aware_utc(now, NAIVE_NOW)
     roles = dict(conn.execute("SELECT doc_id, role FROM visits WHERE patient_key=?", (key,)).fetchall())
@@ -105,18 +123,28 @@ def path_home(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -> Pat
     whole = [r for r in totals if r["period"] != "shift"]
     start = today(now, tz) - timedelta(days=TREND_DAYS - 1)
     by_day = {local_day(r["at"], tz): r["percent"] for r in whole if r["percent"] is not None}
-    shares = {covered_day(r["at"], tz, r["quote"] or ""): r["percent"] for r in whole if r["percent"] is not None}
+    table = tables(conn, key, tz, now).days
+
+    def by_covered_day(rows) -> dict[date, float]:
+        return {covered_day(r["at"], tz, r["quote"] or ""): r["percent"] for r in rows if r["percent"] is not None}
+    stated_24h = [r for r in whole if r["period"] == "24h"]
+    exact = by_covered_day(stated_24h) | {d: t.percent for d, t in table.items()}
+    shares = by_covered_day(whole) | exact
     newest_share = max(shares, default=None)
     last = (whole or totals or [None])[-1]
     percents = [r for r in whole if r["percent"] is not None]
     if percents and _instant(last["at"]) - _instant(percents[-1]["at"]) <= PERCENT_KEEP:
         last = percents[-1]
+    oral = None if last is None else Oral(
+        last["volume_ml"], last["percent"], last["period"], last["at"], last["doc_id"], last["quote"] or "")
+    best = _best_day(stated_24h, table, tz)
+    if best is not None and (oral is None or _instant(oral.at) - _instant(best.at) <= PERCENT_KEEP):
+        oral = best
     return PathHome(
-        oral=Oral(last["volume_ml"], last["percent"], last["period"], last["at"], last["doc_id"],
-                  last["quote"] or "")
-        if last is not None else None,
+        oral=oral,
         crib=newest.get("crib"), caffeine=newest.get("caffeine"),
         oral_percents=[p for d, p in sorted(by_day.items()) if d >= start],
         share_days=share_week(shares, today(now, tz)),
+        share_about=frozenset(shares.keys() - exact.keys()),
         share_week_ago=shares.get(newest_share - timedelta(days=7)) if newest_share else None,
     )

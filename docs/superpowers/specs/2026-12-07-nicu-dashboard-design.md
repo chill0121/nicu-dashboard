@@ -584,3 +584,10 @@ Needs Sonnet 5.6: the answer format is over Sonnet 5.5's size limit.
 - **Overview:** one photo a day, the same for everyone, after the medical cards. "Show another" picks at random. A photo problem never takes the overview down.
 - **Caching:** a browser may keep a photo for an hour; `private` keeps it out of Cloudflare's cache.
 - **Approaches considered:** a slider stop per photo (busy days would take over), an upload page (not needed: one person adds them), and the Mac's own converter instead of Pillow (it does not reliably drop the location).
+
+## 23. Shift shares and exact daily shares (2026-12-31)
+
+- **Source order for a day's share by mouth:** the doctors' intake table (mL by mouth of mL given, read by code), then a stated 24 h percentage, then a line without a period ("~50% PO"). That line is rounded and repeated for days, so it is used only when a day has nothing else, and it says "about".
+- **The table** counts only when its rows line up with its header. A day counts once it is over and its night shift is filled in. More than 250 mL/kg is a charting slip and is refused.
+- **Latest shift:** the newest of a nurse's "40% in 12 hrs" and the table's newest shift, for 36 hours. It has its own row under Path home and is in the Feeds text. The overview tile shows it or the latest bottle, whichever note is newer. While a shift is running, the one before it is named too.
+- **No amounts, no guess:** a shift whose notes give no amount or percentage is not filled in.

@@ -19,6 +19,7 @@ from nicu.derive.age import age_info
 from nicu.derive.feeding import feeding_card, latest_bottles
 from nicu.derive.feedplan import order_minutes
 from nicu.derive.growth import Point, daily_points, gain_g_per_kg_day, growth
+from nicu.derive.intaketable import latest_shift
 from nicu.derive.pathhome import covered_day, path_home
 from nicu.derive.quotenorm import normalize_quote
 from nicu.derive.timeutil import local_day
@@ -661,9 +662,31 @@ def _before_that(b) -> str:
     return f"the shift before {_bottle_total(b)}{amounts}"
 
 
+def _of_ml(s) -> str:
+    return f"{_num(s.by_mouth_ml)} of {_num(s.total_ml)} mL"
+
+
+def _shift_share(s) -> str:
+    return f"{_num(s.percent)}%" if s.shift is None else _of_ml(s.shift)
+
+
+def _shift_note(s, now: datetime, tz: str) -> str:
+    """When the shift was, and the one before it while it is still running."""
+    text = f"note {fmt_when(_parse(s.at), now, tz)}"
+    if s.shift is not None:
+        a, b = (t.astimezone(ZoneInfo(tz)) for t in (s.shift.start, s.shift.end))
+        text = (f"since {a:%-I %p}, " if s.shift.running else f"{a:%-I %p} to {b:%-I %p}, ") + text
+    if s.before is not None:
+        text += f"; the shift before {_of_ml(s.before)}"
+    return text
+
+
 def _bottle_line(conn, key: str, now: datetime, tz: str) -> str:
-    """The tile's bottle line, with the time of its note: it is not part of the total above it."""
-    b = latest_bottles(conn, key, now)
+    """The tile's newest feeding by mouth, bottle or whole shift, with the time of its note: it is
+    not part of the total above it."""
+    b, s = latest_bottles(conn, key, now), latest_shift(conn, key, tz, now)
+    if s is not None and (b is None or _parse(s.at) > _parse(b.at)):
+        return f"Latest shift {_shift_share(s)} by mouth \u00b7 note {_when_short(_parse(s.at), now, tz)}"
     if b is None:
         return ""
     text = _bottles_short(conn, key, now)
@@ -675,7 +698,7 @@ def _oral_share(conn, key: str, now: datetime, tz: str) -> str:
     n, oral = feeding_card(conn, key, "", now).intake, path_home(conn, key, tz, now).oral
     if n is None or n.total_ml is None or oral is None or oral.percent is None or oral.period != "24h":
         return ""
-    if _intake_day(_parse(n.at), tz) != covered_day(oral.at, tz, oral.quote):
+    if _intake_day(_parse(n.at), tz) != (oral.day or covered_day(oral.at, tz, oral.quote)):
         return ""
     whole = round(oral.percent)
     exact = whole in (0, 100) and whole != oral.percent  # never round up to all or down to nothing
@@ -698,11 +721,15 @@ def photo_vms(photos, patients) -> list[PhotoVM]:
     return out
 
 
+def _about(p, day: date) -> str:
+    return "about " if day in p.share_about else ""
+
+
 def _share_marks(p) -> list[tuple[str, float | None, str]]:
     """The past week's share by mouth for the chart; [] until two days have one."""
     if sum(v is not None for _, v in p.share_days) < 2:
         return []
-    return [(f"{d:%a}", v, f"{d:%a %b} {d.day}: " + ("not in the notes" if v is None else f"{_num(v)}% by mouth"))
+    return [(f"{d:%a}", v, f"{d:%a %b} {d.day}: " + ("not in the notes" if v is None else f"{_about(p, d)}{_num(v)}% by mouth"))
             for d, v in p.share_days]
 
 
@@ -715,7 +742,7 @@ def _share_change(p, today: date) -> str:
     base, when = (p.share_week_ago, "a week earlier") if p.share_week_ago is not None else (first, f"{first_day:%a}")
     a, b = round(base), round(last)
     word = "the same as" if a == b else "up from" if b > a else "down from"
-    return f"{b}% by mouth {day:%a}, {word} {a}% {when}"
+    return f"{_about(p, day)}{b}% by mouth {day:%a}, {word} {a}% {when}"
 
 
 def _feeding_row(conn, key: str, now: datetime, tz: str, order: str) -> str:
@@ -808,6 +835,10 @@ def _feeding_parts_doc(conn, key: str, now: datetime, tz: str) -> tuple[str, str
             feed += f" over {_num(f.duration_min)} min"
         if f.route and f.route != "not_stated":
             feed += f", {f.route.replace('_', ' ')}"
+    s = latest_shift(conn, key, tz, now)
+    if s is not None:
+        shift = f"latest shift {_shift_share(s)} by mouth, {_shift_note(s, now, tz)}"
+        feed = f"{feed}; {shift}" if feed else shift
     n = card.intake
     if n is not None and n.total_ml is not None:
         intake = f"intake {_num(n.total_ml)} mL"
@@ -1509,6 +1540,10 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
         span = {"24h": "24 h total, ", "shift": "one shift, "}.get(p.oral.period, "")
         if p.oral.period == "24h" and _SEVEN_TO_SEVEN.search(p.oral.quote):
             span = f"{_intake_when(p.oral.at, now, tz)}, "
+        if p.oral.day is not None:
+            span = f"24 h to 7 AM {p.oral.day + timedelta(days=1):%a}, "
+        if p.oral.period == "not_stated" and parts:
+            parts[0] = f"about {parts[0]}"
         oral = StepVM("By mouth", " \u00b7 ".join(parts), span + note(p.oral.at))
     today = local_today(now, tz)
     dated = sorted((i for i in items if i.due and _due_text(i.due, today)), key=lambda i: i.due.day)
@@ -1519,6 +1554,9 @@ def _steps(conn, key: str, tz: str, now: datetime, items) -> list[StepVM]:
                (f"{_bottle_list(b)}, " if _itemized(b) else "") + note(b.at)
                + (f"; {_before_that(b.earlier)}" if b.earlier else ""))
     ]
+    s = latest_shift(conn, key, tz, now)
+    if s is not None:
+        bottles.append(StepVM("Latest shift", f"{_shift_share(s)} by mouth", _shift_note(s, now, tz)))
     return [oral, *bottles, status("Bed", p.crib), status("Caffeine", p.caffeine),
             _last_brady(conn, key, tz, now), *_last_help(conn, key, tz, now),
             StepVM("Coming up", coming or "no dates in the notes")]
