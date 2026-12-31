@@ -41,13 +41,24 @@
 {% endcall %}
 {% endmacro %}
 
-{% macro feeding_stat(c) %}
+{#- The share by mouth leads the tile: the newest day, then the week as bars. -#}
+{% macro mouth_stat(c) %}
+{% call stat("Taken by mouth", "subj-mouth") %}
+  <span class="mouth-row"><span class="stat-value{% if c.mouth_value.startswith("about") %} is-about{% endif %}">{{ c.mouth_value }}</span>
+  {% if c.share_marks %}<span class="mouth-bars">{{ share_bars(c.share_marks)|safe }}</span>{% endif %}</span>
+  <span class="stat-sub">{{ c.mouth_sub }}</span>
+  {% if c.feed_tile_bottles %}<span class="stat-sub">{{ c.feed_tile_bottles }}</span>{% endif %}
+{% endcall %}
+{% endmacro %}
+
+{#- `led`: the tile's lead already gives the share by mouth and the latest bottle or shift. -#}
+{% macro feeding_stat(c, led="") %}
 {% call stat("Feeding", "subj-feeds") %}
   <span class="stat-value{% if c.feed_tile_value == "not stated" %} is-empty{% endif %}">{{ c.feed_tile_value }}</span>
-  {% if c.feed_tile_oral %}<span class="stat-sub"><strong>{{ c.feed_tile_oral }}</strong></span>{% endif %}
+  {% if c.feed_tile_oral and not led %}<span class="stat-sub"><strong>{{ c.feed_tile_oral }}</strong></span>{% endif %}
   {% if c.feed_tile_sub %}<span class="stat-sub">{{ c.feed_tile_sub }}</span>{% endif %}
   {% if c.feed_tile_per_feed %}<span class="stat-sub">{{ c.feed_tile_per_feed }}</span>{% endif %}
-  {% if c.feed_tile_bottles %}<span class="stat-sub">{{ c.feed_tile_bottles }}</span>{% endif %}
+  {% if c.feed_tile_bottles and not led %}<span class="stat-sub">{{ c.feed_tile_bottles }}</span>{% endif %}
 {% endcall %}
 {% endmacro %}
 

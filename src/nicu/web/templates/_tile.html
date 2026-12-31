@@ -5,12 +5,13 @@
     <p class="tile-day">{{ card.day_text }}</p>
     <p class="muted tile-corr">{{ card.corrected_text }}</p>
   </header>
-  {% if card.nothing_stated and not card.followups and not card.brady_has_data %}
+  {% if card.nothing_stated and not card.mouth_value and not card.followups and not card.brady_has_data %}
   <p class="tile-empty muted">Nothing stated in the notes yet</p>
   {% else %}
   <dl class="stats">
+    {% if card.mouth_value %}{{ m.mouth_stat(card) }}{% endif %}
     {{ m.weight_stat(card) }}
-    {{ m.feeding_stat(card) }}
+    {{ m.feeding_stat(card, card.mouth_value) }}
     {{ m.breathing_stat(card) }}
     {{ m.brady_stat(card) }}
   </dl>

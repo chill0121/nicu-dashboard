@@ -38,6 +38,7 @@ from nicu.web.charts import (
     line_chart,
     paired_line_chart,
     paired_rows,
+    share_bars,
     share_strip,
     sparkline,
 )
@@ -263,6 +264,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))  # autoescape on
     templates.env.globals.update(
         sparkline=sparkline,
+        share_bars=share_bars,
         share_strip=share_strip,
         bar_strip=bar_strip,
         idfs_strip=idfs_strip,

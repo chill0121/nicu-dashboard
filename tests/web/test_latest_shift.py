@@ -94,4 +94,4 @@ def test_a_stated_24_h_share_beats_the_rounded_line_and_the_rounded_line_says_ab
     assert [v for _, v in p.share_days] == [57, 50]
     marks = _share_marks(p)
     assert "about" not in marks[0][2] and "about 50% by mouth" in marks[1][2]
-    assert "about 50% by mouth" in build_overview(conn, cfg, NOW).cards[0].feeding_row_text
+    assert build_overview(conn, cfg, NOW).cards[0].mouth_value == "about 50%"

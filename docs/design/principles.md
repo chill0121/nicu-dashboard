@@ -25,7 +25,7 @@ Source: the project's calm clinical lens (spec section 6.11): scannable at 3 AM,
 Source: Tufte-style data-to-ink thinking and the calm clinical lens.
 
 7. Each twin card answers "how are they doing" within 5 seconds, with no scrolling and no tap.
-8. The key number on a twin card (weight) is the largest text on that card.
+8. The key numbers on a twin card (the share taken by mouth, then weight) are the largest text on that card. The share by mouth comes first, chosen by the parent.
 9. Every number is shown with its unit (g, mL, cm, mg/dL).
 10. Numbers use tabular numerals so columns and repeated values align.
 11. Twin A and Twin B cards use identical structure and order, so the eye compares like with like.
@@ -43,7 +43,7 @@ Source: trust and error-prevention concerns from Nielsen heuristics 1 and 5, app
 
 Source: Edward Tufte, The Visual Display of Quantitative Information.
 
-16. Sparklines on cards have no axes, gridlines or labels.
+16. Sparklines on cards have no axes, gridlines or labels. One exception: the week's share by mouth on a tile names each day and its percentage.
 17. Full charts label the y-axis with measure and unit; weight is not forced to start at zero, and the non-zero baseline is stated on the axis.
 18. No 3D effects, no gradients, no drop shadows on charts.
 19. Charts have no border or box; only data and necessary labels remain.

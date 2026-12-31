@@ -36,7 +36,7 @@ __all__ = ["ASSUMED_OUTPUT_TOKENS", "MAX_ATTEMPTS", "SummaryResult", "estimate",
            "summarize_patient"]
 
 MAX_ATTEMPTS = 3
-ASSUMED_OUTPUT_TOKENS = 2000
+ASSUMED_OUTPUT_TOKENS = 4000
 _FIXED_CHARS = len(SYSTEM_PROMPT) + len(json.dumps(OUTPUT_SCHEMA))
 
 

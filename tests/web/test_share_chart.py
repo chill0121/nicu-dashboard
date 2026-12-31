@@ -72,29 +72,27 @@ def test_bars_use_one_fixed_scale(empty):
     assert "\u2013" in share_strip([("Mon", None, "Mon: not in the notes")])
 
 
-def test_overview_row_compares_with_the_first_day_then_a_week_earlier(empty):
+def test_overview_compares_with_the_first_day_then_a_week_earlier(empty):
     conn, cfg = empty
-    put(conn, "intakes", doc_id="i", at=at(-1, 14), total_ml=320, ml_per_kg=150)
 
-    def row():
-        return build_overview(conn, cfg, NOW).cards[0].feeding_row_text
+    def sub():
+        return build_overview(conn, cfg, NOW).cards[0].mouth_sub
     share(conn, 1, 30)
-    assert "by mouth" not in row()  # the tile already says it; there is nothing to compare with
+    assert "from" not in sub()  # nothing to compare with
     share(conn, 3, 12)
     first = path_home(conn, "twin_a", cfg.timezone, NOW).share_days[0][0]
-    newest = path_home(conn, "twin_a", cfg.timezone, NOW).share_days[-1][0]
-    assert row().startswith(f"30% by mouth {newest:%a}, up from 12% {first:%a}")
+    assert sub().endswith(f"up from 12% {first:%a}")
     share(conn, 8, 45)
-    assert row().startswith(f"30% by mouth {newest:%a}, down from 45% a week earlier")
-    assert 'class="strip share' in get(conn, cfg, "/").text
-    assert "up from" not in text_of(get(conn, cfg, "/patient/twin_b").text)
+    assert sub().endswith("down from 45% a week earlier")
+    assert "subj-mouth" in get(conn, cfg, "/").text
 
 
 def test_an_old_share_is_not_shown_as_current_on_the_overview(empty):
     conn, cfg = empty
     share(conn, 6, 12)
     share(conn, 5, 30)
-    assert "by mouth" not in build_overview(conn, cfg, NOW).cards[0].feeding_row_text
+    c = build_overview(conn, cfg, NOW).cards[0]
+    assert c.mouth_value == c.mouth_sub == "" and "by mouth" not in c.feeding_row_text
 
 
 def rolling(conn, when, percent, quote="Nippled 9% in 12 hours, and 7% in the past 24 hours."):

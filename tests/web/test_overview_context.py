@@ -48,7 +48,7 @@ def test_share_by_mouth_stands_beside_the_total_it_belongs_to(empty):
     conn, cfg = empty
     intake(conn, at(-1, 14), percent=29.7)
     assert card(conn, cfg).feed_tile_oral == "30% by mouth"
-    assert "30% by mouth" in page(conn, cfg)
+    assert "Taken by mouth 30%" in page(conn, cfg)
 
 
 def test_share_of_another_day_or_one_shift_is_left_out(empty):

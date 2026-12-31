@@ -429,6 +429,30 @@ def day_marks(days: list[tuple[str, int | None, str, str]], top: float | None = 
     return _svg(width, height, label, "".join(parts))
 
 
+def share_bars(days: list[tuple[str, float | None, str]]) -> str:
+    """The same days as share_strip, small enough for a tile: each bar on a track that is 100%."""
+    slot, bar_w, top, base = 32, 20, 18, 66
+    parts = []
+    for i, (lab, v, title) in enumerate(days):
+        cx, mark, text = slot * i + slot / 2, "", "\u2013"
+        if v is not None:
+            h = min(max(v, 0), 100) / 100 * (base - top)
+            box = f'x="{cx - bar_w / 2:.1f}" width="{bar_w}" fill="currentColor"'
+            mark = (f'<rect class="track" {box} y="{top}" height="{base - top}" opacity="0.16"/>'
+                    f'<rect class="bar" {box} y="{base - h:.1f}" height="{h:.1f}"/>')
+            text = _fmt(round(v) if 1 <= v <= 99 else v)
+        newest = ' font-weight="700"' if i == len(days) - 1 else ""
+        parts.append(
+            f"<g><title>{escape(title)}</title>{mark}"
+            f'<text class="axis" x="{cx:.1f}" y="{top - 5}" text-anchor="middle" font-size="13"{newest} '
+            f'fill="currentColor">{text}</text>'
+            f'<text class="axis" x="{cx:.1f}" y="{base + 15}" text-anchor="middle" font-size="13"{newest} '
+            f'fill="currentColor">{escape(lab)}</text></g>'
+        )
+    label = "Share by mouth: " + "; ".join(t for _, _, t in days) if days else "No data"
+    return _svg(slot * max(len(days), 1), base + 20, label, "".join(parts))
+
+
 def share_strip(days: list[tuple[str, float | None, str]]) -> str:
     """The share by mouth per day, always on a 0 to 100% axis: (day label, percent or None, title).
 

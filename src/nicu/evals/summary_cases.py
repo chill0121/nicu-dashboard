@@ -156,4 +156,16 @@ CASES = (
         lacks("any", r"(?i)after[- ](a |the |each )?(feed|meal|eating)|post[- ]?(feed|prandial)", "AC is before a feed"),
         has("any", r"(?i)sugar|glucose", "the check is reported"),
     ),
+    _case(
+        "rounded_share_by_mouth",
+        [("current", "oral:2031-05-19", "2031-05-19", "By mouth: 58%, 232 of 400 mL in the 24 h to 7 AM"),
+         ("new", "oral:2031-05-20", "2031-05-20", "By mouth: 44%, 176 of 400 mL in the 24 h to 7 AM"),
+         ("new", "wt:2031-05-20", "2031-05-20", "Weight 2,300 g")],
+        [("new", "m2", "2031-05-20 12:30", MD,
+          "Stable PO intake taking ~50% PO. Continue to work on oral feeding. Room air."),
+         ("current", "m1", "2031-05-19 12:30", MD,
+          "Improving PO intake taking ~50% PO. Continue to work on oral feeding. Room air.")],
+        has("whats_new", r"\b44\s?(%|percent)", "the exact newest share is news"),
+        lacks("any", r"\b50\s?(%|percent)|(?i:\bhalf\b)", "the rounded line is not the latest amount"),
+    ),
 )

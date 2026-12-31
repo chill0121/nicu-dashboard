@@ -11,8 +11,8 @@ from nicu.summary.schema import OUTPUT_SCHEMA
 
 __all__ = ["MAX_TOKENS", "PROMPT_VERSION", "SYSTEM_PROMPT", "build_request"]
 
-PROMPT_VERSION = "summary-v3.1"
-MAX_TOKENS = 4000
+PROMPT_VERSION = "summary-v3.2"
+MAX_TOKENS = 8000  # full answers run to about 4,000; only what is written is billed
 
 SYSTEM_PROMPT = """\
 You write a short summary of one baby's stay in a neonatal intensive care unit (NICU) for \
@@ -48,6 +48,9 @@ in progress, give it with its day as history.
 the reason in the same item. When no source says why, do not suggest a reason.
 - Abbreviations around feeds: AC means before a feed and PC means after a feed (an "AC sugar" is \
 a blood sugar taken before a feed). Leave out any abbreviation you are not sure of.
+- For the share taken by mouth, use the timeline's figure and its day. A note line such as \
+"~50% PO" is rounded and may be repeated unchanged for days: never give it as the latest amount \
+when the timeline has one.
 - Do not describe a trend (rising, falling, steady) from only two points.
 
 Sections:

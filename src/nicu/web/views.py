@@ -147,6 +147,8 @@ class TwinCardVM:
     # Overview context (2026-12-23), additive: which hours, day or note each number is from.
     weight_delta_since: str = ""  # "since Tue"
     share_marks: list = field(default_factory=list)  # (day, percent or None, title), oldest first
+    mouth_value: str = ""  # "42%": the newest day's share by mouth, leading the tile
+    mouth_sub: str = ""  # its hours and the comparison
     feed_tile_oral: str = ""  # "30% by mouth", of the total shown beside it
     growth_row_text: str = ""  # "length 41 cm, head 29 cm · Dec 20"
     feeding_row_text: str = ""  # the order and the feeding scores, each with its date
@@ -733,25 +735,35 @@ def _share_marks(p) -> list[tuple[str, float | None, str]]:
             for d, v in p.share_days]
 
 
-def _share_change(p, today: date) -> str:
-    """ "30% by mouth Tue, up from 12% Mon": against a week earlier, else the first day shown."""
+def _mouth(p, today: date) -> tuple[str, str]:
+    """(share, "24 h to 7 AM Wed \u00b7 up from 12% Mon") of the newest day; empty when it is not recent."""
     known = [(d, v) for d, v in p.share_days if v is not None]
-    if len(known) < 2 or known[-1][0] < today - timedelta(days=3):
+    if not known or known[-1][0] < today - timedelta(days=3):
+        return "", ""
+    day, v = known[-1]
+    whole = round(v)
+    exact = whole in (0, 100) and whole != v  # never round up to all or down to nothing
+    change = _share_change(p)
+    return (f"{_about(p, day)}{_num(v) if exact else whole}%",
+            f"24 h to 7 AM {day + timedelta(days=1):%a}" + (f" \u00b7 {change}" if change else ""))
+
+
+def _share_change(p) -> str:
+    """ "up from 12% Mon": the newest day against a week earlier, else the first day shown."""
+    known = [(d, v) for d, v in p.share_days if v is not None]
+    if len(known) < 2:
         return ""
-    (first_day, first), (day, last) = known[0], known[-1]
+    (first_day, first), (_, last) = known[0], known[-1]
     base, when = (p.share_week_ago, "a week earlier") if p.share_week_ago is not None else (first, f"{first_day:%a}")
     a, b = round(base), round(last)
     word = "the same as" if a == b else "up from" if b > a else "down from"
-    return f"{_about(p, day)}{b}% by mouth {day:%a}, {word} {a}% {when}"
+    return f"{word} {a}% {when}"
 
 
 def _feeding_row(conn, key: str, now: datetime, tz: str, order: str) -> str:
     """The Feeding row's preview: what the tile above does not say."""
     card = feeding_card(conn, key, "", now)
     parts = []
-    share = _share_change(path_home(conn, key, tz, now), local_today(now, tz))
-    if share:
-        parts.append(share)
     if order:
         parts.append(f"{order} (note {_when_short(_parse(card.order.at), now, tz)})")
     i = card.idfs
@@ -1187,6 +1199,7 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
     since = _weight_since(g, today, tz)
     seen = max(last_seen(conn, p.key, now).items(), key=lambda kv: (kv[1], kv[0]), default=None)
     week = _brady_week(bt)
+    mouth_value, mouth_sub = _mouth(path_home(conn, p.key, tz, now), local_today(now, tz))
     feed_value, feed_sub = _feed_tile(conn, p.key, now, tz)
     resp_text, resp_when = _resp(conn, p.key, now, tz)
     notable_text, notable_doc = _notable(conn, p.key, tz, now)
@@ -1275,6 +1288,8 @@ def _card(conn, p: PatientConfig, tz: str, now: datetime) -> TwinCardVM:
         feed_tile_bottles="" if feed_sub.startswith("latest bottle") else _bottle_line(conn, p.key, now, tz),
         share_marks=_share_marks(path_home(conn, p.key, tz, now)),
         feed_tile_oral=_oral_share(conn, p.key, now, tz),
+        mouth_value=mouth_value,
+        mouth_sub=mouth_sub,
         growth_row_text=_growth_row(g, tz),
         feeding_row_text=_feeding_row(conn, p.key, now, tz, order),
         brady_row_text=week if week != NOT_STATED else b_value,

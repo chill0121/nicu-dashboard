@@ -425,7 +425,16 @@ a.tag::after { content: ""; position: absolute; inset: -12px -6px; }
 .axis { fill: var(--color-muted); }
 .share-num { fill: var(--color-text); paint-order: stroke; stroke: var(--color-bg); stroke-width: 4px; }
 .share svg { display: block; max-width: 100%; height: auto; }
-.share-title { margin: var(--space-2) 0 0; font-weight: 700; }
+/* The share by mouth leads an overview tile, across its full width: as large as the weight. */
+.tile .stats:has(.subj-mouth) { grid-template-areas: "m m" "w f" "r b"; }
+.stat.subj-mouth { grid-area: m; padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
+.stat.subj-mouth dt { color: var(--color-text); font-size: var(--font-size-sm); }
+.mouth-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.stat.subj-mouth .stat-value { font-size: var(--font-size-xl); line-height: 1.1; }
+.stat.subj-mouth .stat-value.is-about { font-size: var(--font-size-lg); }
+.mouth-bars { flex: 0 1 auto; min-width: 0; color: var(--subject-feeds); }
+.mouth-bars svg { display: block; max-width: 100%; height: auto; }
+.mouth-bars text { fill: var(--color-text); }
 .axis-line { stroke: var(--color-muted); stroke-width: 1.5; fill: none; }
 .idfs-num { fill: var(--color-text); }
 .idfs-num.on-fill { fill: var(--color-on-fill); }
@@ -697,6 +706,7 @@ svg { max-width: 100%; height: auto; }
 /* A narrow tile (two tiles side by side from 720 px) stacks its stats so the weight never wraps. */
 @container (max-width: 300px) {
   .stats, .keyfacts .stats { grid-template-columns: minmax(0, 1fr); grid-template-areas: "w" "f" "b"; }
+  .tile .stats:has(.subj-mouth) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "m" "w" "f" "r" "b"; }
 }
 .stat.subj-growth .stat-value:not(.is-empty) { white-space: nowrap; }
 

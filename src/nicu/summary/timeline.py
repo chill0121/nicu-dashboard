@@ -8,10 +8,11 @@ Items are ordered by (day, kind, ref); refs are unique and stable across rebuild
 
 import sqlite3
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from nicu.derive import brady, followups, growth
-from nicu.derive.pathhome import CHARTING_ROLES
+from nicu.derive.intaketable import tables
+from nicu.derive.pathhome import CHARTING_ROLES, covered_day
 from nicu.derive.timeutil import local_day, today
 
 __all__ = ["TimelineItem", "build_timeline"]
@@ -130,14 +131,38 @@ def _resp(conn, key, tz, end):
         yield TimelineItem(f"resp:{day}", day, "resp", "Breathing support: " + _words(mode), r["at"])
 
 
-def _care(conn, key, tz, end):
-    """Total by mouth per day, and bed and caffeine changes as doctors and nurses state them."""
-    for day, r in _latest_per_day(conn, "oral_totals", "volume_ml, percent", key, tz, end,
-                                 "AND period != 'shift' ").items():
-        parts = [f"{_num(r['percent'])}%"] if r["percent"] is not None else []
+def _oral(conn, key, tz, now, end):
+    """The share by mouth of each 7 AM to 7 AM day, on the morning it ended, from the same source
+    order as the pages (nicu.derive.pathhome): the doctors' table, a stated 24 h figure, then a
+    line without a period, which is rounded."""
+    found: dict[date, tuple[tuple, str, str]] = {}  # day -> (rank, text, at)
+
+    def add(covered: date, rank: tuple, text: str, at: str) -> None:
+        day = covered + timedelta(days=1)
+        if day <= end and (day not in found or rank >= found[day][0]):
+            found[day] = (rank, text, at)
+
+    for r in conn.execute(
+        "SELECT volume_ml, percent, period, quote, at FROM oral_totals WHERE patient_key=? AND at IS NOT NULL"
+        " AND period != 'shift' ORDER BY at, doc_id, rowid", (key,),
+    ):
+        stated = r["period"] == "24h"
+        parts = [("" if stated else "about ") + f"{_num(r['percent'])}%"] if r["percent"] is not None else []
         if r["volume_ml"] is not None:
             parts.append(f"{_num(r['volume_ml'])} mL in 24 h")
-        yield TimelineItem(f"oral:{day}", day, "oral", "By mouth: " + ", ".join(parts), r["at"])
+        if parts:
+            add(covered_day(r["at"], tz, r["quote"] or ""), (stated, r["percent"] is not None),
+                ", ".join(parts), r["at"])
+    for day, t in tables(conn, key, tz, now).days.items():
+        whole = round(t.percent)
+        share = _num(t.percent) if whole in (0, 100) else str(whole)
+        add(day, (2, True), f"{share}%, {_num(t.by_mouth_ml)} of {_num(t.total_ml)} mL in the 24 h to 7 AM", t.at)
+    for day, (_, text, at) in found.items():
+        yield TimelineItem(f"oral:{day}", day, "oral", "By mouth: " + text, at)
+
+
+def _care(conn, key, tz, end):
+    """Bed and caffeine changes as doctors and nurses state them."""
     roles = dict(conn.execute("SELECT doc_id, role FROM visits WHERE patient_key=?", (key,)).fetchall())
     previous: dict[str, str] = {}
     for r in conn.execute(
@@ -210,6 +235,7 @@ def build_timeline(conn: sqlite3.Connection, key: str, tz: str, now: datetime) -
     items: dict[str, TimelineItem] = {}
     for gen in (_measure(conn, key, tz, end), _feeding(conn, key, tz, end),
                 _brady(conn, key, tz, now, end), _resp(conn, key, tz, end),
+                _oral(conn, key, tz, now, end),
                 _care(conn, key, tz, end), _events(conn, key, tz, end), _labs(conn, key, tz, end)):
         for item in gen:
             items.setdefault(item.ref, item)
